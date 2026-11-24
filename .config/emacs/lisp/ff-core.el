@@ -813,7 +813,8 @@ completion or `M-x' prompt) is active."
                               helpful-mode
                               compilation-mode
                               reverso-result-mode
-                              special-mode))
+                              special-mode
+                              flymake-diagnostics-buffer-mode))
   :hook
   (after-init . popper-mode)
   (after-init . popper-echo-mode)
