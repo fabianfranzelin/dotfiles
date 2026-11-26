@@ -46,6 +46,7 @@
   ((copilot . "npm install -g @github/copilot"))
   :custom
   (agent-shell-preferred-agent-config 'opencode)
+  (agent-shell-opencode-acp-command '("opencode2" "acp"))
   (agent-shell-goose-authentication
    (agent-shell-make-goose-authentication :none t))
   :config

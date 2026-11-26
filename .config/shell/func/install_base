@@ -254,6 +254,7 @@ install_packages_manually() {
 
     # Install Opencode
     # curl -fsSL https://opencode.ai/install | bash
+    # curl -fsSL https://opencode.ai/v2/install | bash
     # Tokenscope
     # npm install -g @ramtinj95/opencode-tokenscope
 
