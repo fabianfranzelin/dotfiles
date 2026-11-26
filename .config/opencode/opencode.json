@@ -4,16 +4,15 @@
     "opencode-power-pack@git+https://github.com/waybarrios/opencode-power-pack.git",
     "@ramtinj95/opencode-tokenscope"
   ],
-  "model": "github-copilot/claude-opus-4.7",
+  "model": "github-copilot/claude-opus-5.5",
   "providers": {
     "bosch-model-farm": {
       "name": "Bosch Model Farm",
-      "package": "aisdk:@ai-sdk/openai-compatible",
+      "package": "@opencode/ai/providers/azure/chat",
       "settings": {
-        "baseURL": "https://aoai-farm.bosch-temp.com/api/openai/deployments/askbosch-prod-farm-openai-gpt-4o-mini-2024-07-18"
-      },
-      "headers": {
-        "api-key": "BMF_KEY_PLACEHOLDER"
+        "baseURL": "https://aoai-farm.bosch-temp.com/api/openai",
+        "useDeploymentBasedUrls": true,
+        "apiVersion": "2024-10-21"
       },
       "models": {
         "askbosch-prod-farm-openai-gpt-4o-mini-2024-07-18": {
