@@ -998,7 +998,6 @@ TEXT: title"
         ("C-c +" . (lambda () (interactive) (ff/repeat-command 'zoom-frm-in)))
         ("C-c -" . (lambda () (interactive) (ff/repeat-command 'zoom-frm-out)))))
 
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Rotate and save images
 
