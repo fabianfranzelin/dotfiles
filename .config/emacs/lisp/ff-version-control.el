@@ -15,14 +15,8 @@
 ;; repository. The git credentials are all taken from the password
 ;; store, hence, it the corresponding key needs to be unlocked
 ;; beforehand.
-(advice-add 'magit-pull :before-while
-            #'ff/unlock-first-gpg-key)
-(advice-add 'magit-push :before-while
-            #'ff/unlock-first-gpg-key)
-(advice-add 'ff/stage-commit-push-all :before-while
-            #'ff/unlock-first-gpg-key)
-(advice-add 'magit-fetch :before-while
-            #'ff/unlock-first-gpg-key)
+(dolist (fn '(magit-pull magit-push magit-fetch ff/stage-commit-push-all))
+  (advice-add fn :before-while #'ff/unlock-first-gpg-key-maybe))
 
 (defun ff/vc-browse-remote (&optional current-line)
   "Open the repository's remote URL in the browser.
@@ -57,7 +51,7 @@ Otherwise, open the repository's main page."
 	     (format "https://%s/%s" host path))))
       (message "Could not determine repository URL"))))
 
-(global-set-key (kbd "C-x G b") 'ff/vc-browse-remote)
+(keymap-global-set "C-x G b" #'ff/vc-browse-remote)
 
 (use-package magit
   :custom
@@ -71,7 +65,8 @@ Otherwise, open the repository's main page."
         :map magit-section-mode-map
         ("C-<tab>" . nil)))
 
-(use-package magit-lfs)
+(use-package magit-lfs
+  :after magit)
 
 ;; configure ediff
 
@@ -100,7 +95,7 @@ Otherwise, open the repository's main page."
 ;; check dired-compare-directories as alternative
 (use-package ztree
   :straight (ztree :type git :host codeberg :repo "fourier/ztree")
-  :demand t
+  :commands (ztree-diff ztree-dir)
   :config
   (setq ztree-diff-additional-options '("-w" "-i"))
   :bind
@@ -152,11 +147,13 @@ Otherwise, open the repository's main page."
         ("C-x G f" . consult-gh-search-repos)
         ("C-x G p" . consult-gh-pr-list)
         ("C-x G c" . consult-gh-pr-create)
-        ("C-x G m" . consult-gh-pr-inbox)))
+        ("C-x G m" . ff/consult-gh-pr-inbox)))
 
 (use-package consult-gh-embark
   :after consult-gh
-  :hook (after-init . consult-gh-embark-mode))
+  :demand t
+  :config
+  (consult-gh-embark-mode 1))
 
 (provide 'ff-version-control)
 

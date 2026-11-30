@@ -8,9 +8,19 @@
 ;; Find radio streams: https://streamurl.link/
 ;; https://www.radio-browser.info/gui/#!/stations
 
+(ff/ensure-apt-package "mpv" "mpv")
+
 (use-package emms
+  :commands (emms emms-start emms-stop emms-pause emms-play-streamlist
+                  emms-play-file emms-play-directory emms-play-playlist)
   :preface
-  (ff/ensure-apt-package "mpv" "mpv")
+  ;; Add one default radio station (radiole)
+  (defun ff/radiole ()
+    "Play Radiole.  These links might break now and then."
+    (interactive)
+    (require 'emms)
+    (emms-play-streamlist
+     "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOLE_ASO_OSUNAAAC.aac"))
   :custom
   (emms-source-file-default-directory (expand-file-name "Music" (getenv "HOME")))
   (emms-source-playlist-default-format 'm3u)
@@ -24,10 +34,17 @@
   (emms-info-functions '(emms-info-native))
   (emms-playlist-buffer-name "*Music*")
   (emms-repeat-playlist t)
-  (emms-source-file-default-directory (expand-file-name "Music" (getenv "HOME")))
   :init
-  (emms-all)
+  (defvar-keymap ff/emms-key-map
+    :doc "Bindings for managing emms, configured to be repeatable."
+    :repeat t
+    "r" #'ff/radiole
+    "s" #'emms-start
+    "q" #'emms-stop
+    "SPC" #'emms-pause)
+  (keymap-global-set "C-c e" ff/emms-key-map)
   :config
+  (emms-all)
   ;; covers
   (setq emms-browser-covers #'emms-browser-cache-thumbnail-async
         emms-browser-thumbnail-small-size 64
@@ -37,31 +54,18 @@
         emms-browser-default-format "%n")
   ;; history
   (emms-history-load)
-  ;; Add one default radio station (radiole)
-  (defun ff/radiole ()
-    "Radiole. These links might break now and then. For latest see"
-    (interactive)
-    (emms-play-streamlist
-     "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOLE_ASO_OSUNAAAC.aac"))
-
-  (defvar-keymap ff/emms-key-map
-    :doc "Bindings for managing emms, configured to be repeatable."
-    :repeat t
-    "r" 'ff/radiole
-    "s" 'emms-start
-    "q" 'emms-stop
-    "SPC" 'emms-pause)
-  (keymap-global-set "C-c e" ff/emms-key-map)
   :bind (:map global-map
               ("<XF86AudioPlay>" . emms-pause)
               ("<XF86AudioStop>" . emms-stop)))
 
 (use-package tag-edit-mode
   :straight (tag-edit-mode :type git :host github :repo "defaultxr/tag-edit-mode")
+  :after dired
   :bind (:map dired-mode-map
               ("E" . tag-edit-dired)))
 
 (use-package ready-player
+  :defer 2
   :custom
   (ready-player-my-media-collection-location (expand-file-name "Music" (getenv "HOME")))
   :config
@@ -72,7 +76,7 @@
   (setq ready-player-supported-video nil)
   ;; Disable video stream playback (mpv player)
   (setq ready-player-open-playback-commands
-        '(("mpv" "--audio-display=no" "--video=no" "--input-ipc-server=<<socket>>")))  :config
+        '(("mpv" "--audio-display=no" "--video=no" "--input-ipc-server=<<socket>>")))
   (ready-player-mode t))
 
 (provide 'ff-multimedia)

@@ -11,7 +11,7 @@
 ;;
 ;; Layout of this file:
 ;;   1. Gmail helpers        - move-to / archive / report-spam
-;;   2. Summary keybindings  - hook installing `y' and `$'
+;;   2. Summary keybindings  - `y' and `$' in summary buffers
 ;;   3. Security (mml-sec)   - PGP signing + encrypt-to-self
 ;;   4. Transport (smtpmail) - Gmail SMTP over STARTTLS
 ;;   5. Signatures           - language-aware mail signatures
@@ -45,10 +45,9 @@
 
 ;;;; 2. Summary keybindings ---------------------------------------------------
 
-(defun ff/gnus-summary-keys ()
-  "Install Gmail keybindings in `gnus-summary-mode'."
-  (local-set-key (kbd "y") #'ff/gmail-archive)
-  (local-set-key (kbd "$") #'ff/gmail-report-spam))
+(with-eval-after-load 'gnus-sum
+  (keymap-set gnus-summary-mode-map "y" #'ff/gmail-archive)
+  (keymap-set gnus-summary-mode-map "$" #'ff/gmail-report-spam))
 
 
 ;;;; 3. Security -- PGP signing -----------------------------------------------
@@ -229,36 +228,37 @@ completion hooks directly.  This mirrors the `capf' branch of
 (use-package gnus
   :straight (:type built-in)
   :commands (gnus)
-  :hook (gnus-summary-mode . ff/gnus-summary-keys)
-  :custom
-  (gnus-select-method
-   '(nnimap "gmail"
-            (nnimap-address     "imap.gmail.com")
-            (nnimap-server-port 993)
-            (nnimap-stream      ssl)))
-  ;; Gmail system labels are prefixed with "[Gmail]", which the default
-  ;; value of `gnus-ignored-newsgroups' would hide.
-  (gnus-ignored-newsgroups "^to\\.\\|^[0-9. ]+\\( \\|$\\)\\|^[\"]\"[#'()]")
-  ;; The agent confuses nnimap; keep it off.
-  (gnus-agent nil)
-  ;; No local, unencrypted copies of outgoing mail.
-  (gnus-message-archive-group nil)
-  ;; Do not prompt "How many articles?" -- just fetch the newest 100.
-  (gnus-large-newsgroup nil)
-  (gnus-newsgroup-maximum-articles 100)
-  ;; Cache read articles locally so re-opening is instant / offline-capable.
-  (gnus-use-cache 'passive)
-  (gnus-cache-enter-articles '(ticked dormant read))
-  (gnus-cache-remove-articles '(read))
-  (gnus-cache-directory (locate-user-emacs-file "gnus/cache/"))
-  (gnus-cacheable-groups "^nnimap")
-  ;; Stop the cursor from jumping to the bottom when all emails are read
-  (gnus-auto-select-first nil)
-  ;; Disable threading so newest replies aren't visually buried under older parents
-  (gnus-show-threads nil)
-  ;; Sort summary buffers newest first: latest article/thread on top.
-  (gnus-article-sort-functions '((not gnus-article-sort-by-date)))
-  (gnus-thread-sort-functions  '((not gnus-thread-sort-by-most-recent-date))))
+  :init
+  ;; `setq' instead of :custom: customizing these variables would load
+  ;; gnus while Emacs starts
+  (setq gnus-select-method
+        '(nnimap "gmail"
+                 (nnimap-address     "imap.gmail.com")
+                 (nnimap-server-port 993)
+                 (nnimap-stream      ssl))
+        ;; Gmail system labels are prefixed with "[Gmail]", which the default
+        ;; value of `gnus-ignored-newsgroups' would hide.
+        gnus-ignored-newsgroups "^to\\.\\|^[0-9. ]+\\( \\|$\\)\\|^[\"]\"[#'()]"
+        ;; The agent confuses nnimap; keep it off.
+        gnus-agent nil
+        ;; No local, unencrypted copies of outgoing mail.
+        gnus-message-archive-group nil
+        ;; Do not prompt "How many articles?" -- just fetch the newest 100.
+        gnus-large-newsgroup nil
+        gnus-newsgroup-maximum-articles 100
+        ;; Cache read articles locally so re-opening is instant / offline-capable.
+        gnus-use-cache 'passive
+        gnus-cache-enter-articles '(ticked dormant read)
+        gnus-cache-remove-articles '(read)
+        gnus-cache-directory (locate-user-emacs-file "gnus/cache/")
+        gnus-cacheable-groups "^nnimap"
+        ;; Stop the cursor from jumping to the bottom when all emails are read
+        gnus-auto-select-first nil
+        ;; Disable threading so newest replies aren't visually buried under older parents
+        gnus-show-threads nil
+        ;; Sort summary buffers newest first: latest article/thread on top.
+        gnus-article-sort-functions '((not gnus-article-sort-by-date))
+        gnus-thread-sort-functions '((not gnus-thread-sort-by-most-recent-date))))
 
 (defun ff/message-mail-other-window (&optional to subject)
   "Compose a message in another window; delete that window on exit or kill.
