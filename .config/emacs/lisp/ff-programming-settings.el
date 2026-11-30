@@ -429,6 +429,10 @@ Uses theme background in GUI, near-black in terminal.")
   (flymake-eslint-project-root nil)
   (flymake-eslint-defer-binary-check t))
 
+;; plain javascript has no eglot hook, so make sure flymake is on there
+;; too (prog-mode-hook already covers it, but js-ts derives from it).
+(add-hook 'js-ts-mode-hook #'flymake-mode)
+
 (with-eval-after-load 'project
   (add-to-list 'project-vc-extra-root-markers "package.json"))
 

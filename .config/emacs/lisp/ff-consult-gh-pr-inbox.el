@@ -8,11 +8,11 @@
 ;;   M-x ff/consult-gh-pr-inbox
 ;;
 ;; To filter by specific user/repo:
-;;   (setq ff/consult-gh-pr-inbox-user "fabian-franzelin_pace")
+;;   (setq ff/consult-gh-pr-inbox-user "frf2lr_bosch")
 ;;   (setq ff/consult-gh-pr-inbox-repo "bosch-rbadas/aos")
 ;;
 ;; Or use let-binding:
-;;   (let ((ff/consult-gh-pr-inbox-user "fabian-franzelin_pace")
+;;   (let ((ff/consult-gh-pr-inbox-user "frf2lr_bosch")
 ;;         (ff/consult-gh-pr-inbox-repo "bosch-rbadas/aos"))
 ;;     (ff/consult-gh-pr-inbox))
 
@@ -24,7 +24,7 @@
   "User to filter PRs for in `ff/consult-gh-pr-inbox'.
 
 Use \"@me\" for the currently authenticated user, or specify a
-GitHub username like \"fabian-franzelin_pace\"."
+GitHub username like \"frf2lr_bosch\"."
   :group 'consult-gh
   :type 'string)
 
