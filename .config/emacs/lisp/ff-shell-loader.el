@@ -15,16 +15,8 @@
   :group 'shell-loader)
 
 (defun ff/is-buffer-visible (buffer-name)
-  "Check whether a buffer is visible or not.
-BUFFER-NAME: string name of the buffer"
-  (cond ((eq buffer-name (window-buffer (selected-window)))
-         ;; Visible and focused
-         t)
-        ((get-buffer-window buffer-name)
-         ;; Visible and unfocused
-         t)
-        (t
-         nil)))
+  "Return non-nil when the buffer BUFFER-NAME is shown in a window."
+  (and (get-buffer-window buffer-name) t))
 
 (defun ff/toggle-shell-vertical-alignment ()
   "Toggle whether the alignment of shells is vertical or horizontal."
@@ -41,33 +33,24 @@ BUFFER-NAME: string name of the buffer"
   (other-window 1))
 
 (defun ff/load-buffers (prefix)
-  "Filter all buffers that begin with the given prefix.
-PREFIX: start string of buffer name"
-  (let (filtered-buffers '())
-    (dolist (name (mapcar #'buffer-name (buffer-list)))
-      (if (string-match prefix name)
-          (add-to-list 'filtered-buffers name)))
-    ;; sort the buffers
-    (cl-sort filtered-buffers 'string-lessp :key 'downcase)))
+  "Return the sorted names of all buffers whose name starts with PREFIX."
+  (cl-sort (seq-filter (lambda (name) (string-prefix-p prefix name))
+                       (mapcar #'buffer-name (buffer-list)))
+           #'string-lessp :key #'downcase))
 
 (defun ff/load-visible-buffers (buffer-list)
-  "Filter all buffers that begin with the given prefix.
-BUFFER-LIST: string list of buffer names"
-  (let (filtered-buffers '())
-    (dolist (next-buffer buffer-list)
-      (if (ff/is-buffer-visible next-buffer)
-          (add-to-list 'filtered-buffers next-buffer)))
-    ;; sort the buffers
-    (cl-sort filtered-buffers 'string-lessp :key 'downcase)))
+  "Return the sorted names of BUFFER-LIST that are visible."
+  (cl-sort (seq-filter #'ff/is-buffer-visible buffer-list)
+           #'string-lessp :key #'downcase))
 
 (defun ff/split-main-window ()
   "Split the main window in the direction indicated by ff/shell-vertical-alignment."
-  (let* ((new-window (split-window (frame-root-window) nil (eval ff/shell-vertical-alignment)))
+  (let* ((new-window (split-window (frame-root-window) nil ff/shell-vertical-alignment))
          ;; take up one half of the frame size
          (size (/ (if ff/shell-vertical-alignment (window-width) (window-height)) 2)))
-    (save-excursion
-      (select-window new-window)
-      (enlarge-window size ff/shell-vertical-alignment))
+    ;; select the new window, so that callers fill it
+    (select-window new-window)
+    (enlarge-window size ff/shell-vertical-alignment)
     new-window))
 
 (defun ff/open-windows (buffer-list)

@@ -33,9 +33,10 @@
 ;; replace builtin use-package by straights version
 (straight-use-package 'use-package)
 
-;; Enable use-package statistics for profiling startup
-;; Run M-x use-package-report after startup to see results
-(customize-set-variable 'use-package-compute-statistics t)
+;; Enable use-package statistics for profiling startup by starting
+;; Emacs with EMACS_PROFILE_STARTUP=1, then run M-x use-package-report
+(customize-set-variable 'use-package-compute-statistics
+                        (and (getenv "EMACS_PROFILE_STARTUP") t))
 
 ;; ensure all packages to be installed
 (customize-set-variable 'straight-use-package-by-default t)

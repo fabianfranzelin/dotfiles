@@ -11,17 +11,19 @@
 (set-frame-parameter (selected-frame) 'fullscreen 'maximized)
 (add-to-list 'default-frame-alist '(fullscreen . maximized))
 
-(setq inhibit-startup-message t)
-(push '(tool-bar-lines . 0) default-frame-alist)
-(push '(menu-bar-lines . 0) default-frame-alist)
-(push '(vertical-scroll-bars) default-frame-alist)
-(push '(mouse-color . "white") default-frame-alist)
-
 ;; set cursor style to filled bar
 (customize-set-variable 'cursor-type 'box)
 
 ;; no splash screen
 (customize-set-variable 'inhibit-startup-screen t)
+
+;; Settings that depend on a graphical frame.  A daemon has no such
+;; frame while it starts, so they are (re)applied to each new frame.
+(defun ff/run-for-each-frame (fn)
+  "Call FN now and, in a daemon, also for every new client frame."
+  (funcall fn)
+  (when (daemonp)
+    (add-hook 'server-after-make-frame-hook fn)))
 
 ;; I want the current user name, the emacs version and the name of the
 ;; file I'm editing to be displayed in the title-bar.
@@ -43,7 +45,7 @@
 ;; you’ll need to run `M-x nerd-icons-install-fonts` so that mode
 ;; line icons display correctly.
 (use-package nerd-icons
-  :if (display-graphic-p)
+  :if (or (daemonp) (display-graphic-p))
   :custom
   (nerd-icons-font-family "Symbols Nerd Font Mono")
   :config
@@ -53,17 +55,17 @@
   (add-to-list 'nerd-icons-extension-icon-alist '("lisp" nerd-icons-sucicon "nf-custom-emacs" :face nerd-icons-purple)))
 
 (use-package nerd-icons-dired
-  :if (display-graphic-p)
+  :if (or (daemonp) (display-graphic-p))
   :hook
   (dired-mode . nerd-icons-dired-mode))
 
 (use-package nerd-icons-completion
-  :if (display-graphic-p)
+  :if (or (daemonp) (display-graphic-p))
   :after marginalia
   :hook (marginalia-mode . nerd-icons-completion-marginalia-setup))
 
 (use-package nerd-icons-corfu
-  :if (display-graphic-p)
+  :if (or (daemonp) (display-graphic-p))
   :after corfu
   :init
   (add-to-list 'corfu-margin-formatters #'nerd-icons-corfu-formatter))
@@ -179,12 +181,17 @@ FUN: function to be called on the entry's path"
   (modify-all-frames-parameters
    '((right-divider-width . 0)
      (internal-border-width . 0)))
-  (dolist (face '(window-divider
-                  window-divider-first-pixel
-                  window-divider-last-pixel))
-    (face-spec-reset-face face)
-    (set-face-foreground face (face-attribute 'default :background)))
-  (set-face-background 'fringe (face-attribute 'default :background)))
+  (defun ff/blend-dividers-and-fringe ()
+    "Paint window dividers and the fringe with the default background."
+    (when (display-graphic-p)
+      (let ((background (face-attribute 'default :background)))
+        (dolist (face '(window-divider
+                        window-divider-first-pixel
+                        window-divider-last-pixel))
+          (face-spec-reset-face face)
+          (set-face-foreground face background))
+        (set-face-background 'fringe background))))
+  (ff/run-for-each-frame #'ff/blend-dividers-and-fringe))
 
 ;; -------------------------------------------------------------------
 ;; Use doom modeline
@@ -239,13 +246,14 @@ FUN: function to be called on the entry's path"
 (defun ff/setup-frame-font ()
   "Choose best available font."
   (let ((my-font "JetBrains Mono NL-12.5"))
-    (when (ff/font-available-p "JetBrains Mono NL")
+    (when (and (display-graphic-p)
+               (not (ff/is-mobile))
+               (ff/font-available-p "JetBrains Mono NL"))
       (set-face-attribute 'default nil :font my-font :height 125)
       (add-to-list 'default-frame-alist `(font . ,my-font))
       (set-frame-font my-font nil t))))
 
-(when (not (ff/is-mobile))
-  (ff/setup-frame-font))
+(ff/run-for-each-frame #'ff/setup-frame-font)
 
 ;; Show number of lines in the left side of the buffer
 (when (not (ff/is-mobile))
@@ -265,8 +273,8 @@ FUN: function to be called on the entry's path"
 (setq-default fringe-indicator-alist (delq (assq 'continuation fringe-indicator-alist) fringe-indicator-alist))
 
 ;; Mispressing C-z or C-x C-z invokes `suspend-frame' (disable).
-(global-unset-key (kbd "C-z"))
-(global-unset-key (kbd "C-x C-z"))
+(keymap-global-unset "C-z")
+(keymap-global-unset "C-x C-z")
 
 ;; show column numbers on the modeline
 (column-number-mode 1)
@@ -283,7 +291,6 @@ FUN: function to be called on the entry's path"
 
 ;; Proced
 ;; https://laurencewarne.github.io/emacs/programming/2022/12/26/exploring-proced.html
-(require 'proced)
 
 ;; Add shortcut to copy PID from proced
 (defun ff/proced-pid-at-point ()
@@ -293,16 +300,17 @@ FUN: function to be called on the entry's path"
     (kill-new (format "%s" pid))
     (message "PID %s copied." pid)))
 
-(define-key proced-mode-map "c" 'ff/proced-pid-at-point)
+(with-eval-after-load 'proced
+  (keymap-set proced-mode-map "c" #'ff/proced-pid-at-point)
+  ;; alter the output format
+  (add-to-list
+   'proced-format-alist
+   '(custom user pid ppid sess tree pcpu pmem rss start time state (args comm))))
 
-;; make the buffer auto-update every 5 seconds
+;; set to t to make the buffer auto-update every 5 seconds
 (customize-set-variable 'proced-auto-update-flag nil)
 (customize-set-variable 'proced-auto-update-interval 5)
 
-;; alter the output format
-(add-to-list
- 'proced-format-alist
- '(custom user pid ppid sess tree pcpu pmem rss start time state (args comm)))
 (customize-set-variable 'proced-format 'custom)
 
 (customize-set-variable 'proced-goal-attribute nil)

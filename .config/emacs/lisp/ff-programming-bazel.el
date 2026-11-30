@@ -178,6 +178,8 @@ dedicated buffer and copied to the kill ring."
             #'ff/bazel--package-completion-add-slash)
 
 ;; Never use cached test results: always re-run `bazel-test'.
+(defvar bazel-command-options)
+
 (defun ff/bazel--test-no-cache (orig-fun &rest args)
   "Run ORIG-FUN (`bazel-test') with test result caching disabled."
   (let ((bazel-command-options
@@ -191,9 +193,9 @@ dedicated buffer and copied to the kill ring."
   "Location of the workspace inside the container.")
 
 (defun ff/bazel-container-host-bazel-compile-commands-mapping ()
-  "Adjust the compile commands of CMake to match the host systems paths."
+  "Adjust the compile commands of Bazel to match the host systems paths."
   (interactive)
-  (let* ((workspace-folder-host (substring (ff/project-root) 0 (1- (length (ff/project-root)))))
+  (let* ((workspace-folder-host (directory-file-name (ff/project-root)))
          (compile-commands-file-path (expand-file-name "compile_commands.json" workspace-folder-host)))
     ;; replace the workspace folder
     (message "Replacing %s by %s" ff/bazel-workspace-folder-container workspace-folder-host)
@@ -287,6 +289,11 @@ via `ff/bazel-container-host-bazel-compile-commands-mapping'."
                              "--experimental_use_code_flow_analysis"
                              "--experimental_enable_label_completions"))))
 
+(defun ff/bazel-format-all-build-files ()
+  "Format all BUILD files below `default-directory' with buildifier."
+  (interactive)
+  (shell-command "find . -type f \\( -name BUILD -o -name BUILD.bazel \\) -exec buildifier {} +"))
+
 ;; Transient menu for Bazel (similar to VSCode command palette)
 (transient-define-prefix ff/bazel-transient ()
   "Bazel commands."
@@ -299,10 +306,8 @@ via `ff/bazel-container-host-bazel-compile-commands-mapping'."
    ["Query"
     ("q" "Query" ff/bazel-query)]
    ["Format"
-    ("f" "Format file" (lambda () (interactive) (apheleia-format-buffer)))
-    ("F" "Format all BUILD files" (lambda ()
-                                    (interactive)
-                                    (shell-command "find . -type f \\( -name BUILD -o -name BUILD.bazel \\) -exec buildifier {} +")))]])
+    ("f" "Format file" apheleia-format-buffer)
+    ("F" "Format all BUILD files" ff/bazel-format-all-build-files)]])
 
 (provide 'ff-programming-bazel)
 

@@ -34,13 +34,17 @@
 
 ;; -------------------------------------------------------------------
 ;;; Garbage collection
-;; Increase the GC threshold for faster startup
-;; The default is 800 kilobytes. Measured in bytes.
-(customize-set-variable 'gc-cons-threshold (* 50 1000 1000))
+;; Disable GC during startup and use a large (but bounded) threshold
+;; afterwards; LSP clients allocate a lot.
+(defvar ff/gc-cons-threshold (* 64 1024 1024)
+  "Value of `gc-cons-threshold' after startup.")
+(setq gc-cons-threshold most-positive-fixnum)
+(add-hook 'emacs-startup-hook
+          (lambda () (setq gc-cons-threshold ff/gc-cons-threshold)))
 
 ;;; Emacs lisp source/compiled preference
-;; Prefer loading newest compiled .el file
-(customize-set-variable 'load-prefer-newer noninteractive)
+;; Prefer loading the newest of .el and .elc files
+(customize-set-variable 'load-prefer-newer t)
 
 ;; -------------------------------------------------------------------
 ;; Change my user Emacs directory to non-default location since it is
@@ -94,13 +98,11 @@
 ;; Make the initial buffer load faster by setting its mode to fundamental-mode
 (customize-set-variable 'initial-major-mode 'fundamental-mode)
 
-;; Fix flycheck integration with straight
+;; Do not install straight's flycheck workaround
 (customize-set-variable 'straight-fix-flycheck nil)
 
 ;; disable dbus warnings
-;; (setq warning-minimum-level :error)
 (add-to-list 'warning-suppress-types '(emacs system-sleep))
-(add-to-list 'warning-suppress-types '(emacs))
 (add-to-list 'warning-suppress-types '(straight))
 
 (provide 'early-init)

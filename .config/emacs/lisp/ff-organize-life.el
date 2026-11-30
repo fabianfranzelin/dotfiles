@@ -12,11 +12,36 @@ DIR: directory path"
   (unless (file-exists-p dir) (make-directory dir t))
   (expand-file-name dir))
 
+(defvar org-roam-dailies-directory)
+
+(defun ff/org-agenda-custom-commands ()
+  "Return the custom agenda commands for the current org directory."
+  `(("d" "Dashboard"
+     ((agenda "" ((org-deadline-warning-days 14)))
+      (todo "NEXT"
+            ((org-agenda-overriding-header "Next Actions")
+             (org-agenda-max-todos nil)))
+      (todo "WAIT"
+            ((org-agenda-overriding-header "Waiting for Action")
+             (org-agenda-max-todos nil)))
+      (todo "TODO"
+            ((org-agenda-overriding-header "Unprocessed Inbox Tasks")
+             (org-agenda-files '(,(expand-file-name "inbox.org" org-roam-dailies-directory)))
+             (org-agenda-text-search-extra-files nil)))
+      (alltodo "")))
+    ("n" "Next Tasks"
+     ((agenda "" ((org-deadline-warning-days 7)))
+      (todo "NEXT"
+            ((org-agenda-overriding-header "Next Tasks")))))
+    ("A" "Agenda and all TODOs"
+     ((agenda "")
+      (alltodo "")))))
+
 (defun ff/org-switch-directory ()
   "Switch between personal and work org directory."
   (interactive)
   (when-let* ((ff/org-directory
-               (if (string= (f-filename org-directory) "org")
+               (if (string= (file-name-nondirectory (directory-file-name org-directory)) "org")
                    (expand-file-name "~/workspace/org_personal")
                  (expand-file-name "~/workspace/org"))))
     (when (file-exists-p ff/org-directory)
@@ -30,28 +55,7 @@ DIR: directory path"
       (customize-set-variable 'citar-bibliography `(,(file-truename (expand-file-name "notes/bib/references.bib" org-directory))))
       (customize-set-variable 'citar-notes-paths `(,org-roam-directory))
 
-      (customize-set-variable
-       'org-agenda-custom-commands
-       `(("d" "Dashboard"
-          ((agenda "" ((org-deadline-warning-days 14)))
-           (todo "NEXT"
-                 ((org-agenda-overriding-header "Next Actions")
-                  (org-agenda-max-todos nil)))
-           (todo "WAIT"
-                 ((org-agenda-overriding-header "Waiting for Action")
-                  (org-agenda-max-todos nil)))
-           (todo "TODO"
-                 ((org-agenda-overriding-header "Unprocessed Inbox Tasks")
-                  (org-agenda-files '(,(expand-file-name "inbox.org" org-roam-dailies-directory)))
-                  (org-agenda-text-search-extra-files nil)))
-           (alltodo "")))
-         ("n" "Next Tasks"
-          ((agenda "" ((org-deadline-warning-days 7)))
-           (todo "NEXT"
-                 ((org-agenda-overriding-header "Next Tasks")))))
-         ("A" "Agenda and all TODOs"
-          ((agenda "")
-           (alltodo "")))))
+      (customize-set-variable 'org-agenda-custom-commands (ff/org-agenda-custom-commands))
 
       (org-roam-db-sync)
       (message "Update main org folder to %s" ff/org-directory))))
@@ -83,7 +87,7 @@ org-roam to that project's notes."
   :hook
   ;; clocking
   (org-timer-set . org-clock-in)
-  (org-babel-after-execute . org-display-inline-images)
+  (org-babel-after-execute . org-link-preview-region)
   ;; auto align tags
   (org-mode . (lambda () (add-hook 'before-save-hook 'org-align-tags nil 'local)))
   (org-mode . ff/configure-prose-flymake)
@@ -148,11 +152,13 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
      (js . t)))
   (push '("conf-unix" . conf-unix) org-src-lang-modes)
 
-  ;; do not ask each time whether a source block should be evaluated
-  (customize-set-variable 'org-confirm-babel-evaluate nil)
-
-  ;; yas-snippet
-  (define-key org-mode-map (kbd "C-c C-y") 'yas-insert-snippet)
+  ;; evaluate source blocks of my own files without confirmation, but
+  ;; ask for files of others (e.g. cloned repositories)
+  (defun ff/org-confirm-babel-evaluate (_lang _body)
+    "Ask before evaluating code blocks outside `ff/trusted-directories'."
+    (not (ff/trusted-file-p (or (buffer-file-name (buffer-base-buffer))
+                                default-directory))))
+  (customize-set-variable 'org-confirm-babel-evaluate #'ff/org-confirm-babel-evaluate)
   :bind
   (:map global-map
         ("C-x n b" . ff/org-switch-directory)
@@ -172,9 +178,7 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
 
 ;; use pdf-tools for org links
 (use-package org-pdftools
-  :hook (org-mode . org-pdftools-setup-link)
-  :config
-  (pdf-tools-install))
+  :hook (org-mode . org-pdftools-setup-link))
 
 ;; Allow drag and drop into Dired. For details, see enables
 ;; https://github.com/abo-abo/org-download
@@ -229,13 +233,13 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
 ;; -------------------------------------------------------------------
 ;; org-present
 ;; -------------------------------------------------------------------
-(defun dw/org-present-prepare-slide ()
+(defun ff/org-present-prepare-slide ()
   "Present and prepare slide."
   (org-overview)
-  (org-show-entry)
-  (org-show-children))
+  (org-fold-show-entry)
+  (org-fold-show-children))
 
-(defun dw/org-present-hook ()
+(defun ff/org-present-hook ()
   "Hook for org-present-mode."
   (setq-local face-remapping-alist '((default (:height 1.5) variable-pitch)
                                      (header-line (:height 4.5) variable-pitch)
@@ -246,44 +250,47 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
                                      (org-block-begin-line (:height 0.7) org-block)))
   (setq header-line-format " ")
   (org-appear-mode -1)
-  (org-display-inline-images)
-  (dw/org-present-prepare-slide))
+  (org-link-preview-region)
+  (ff/org-present-prepare-slide))
 
-(defun dw/org-present-quit-hook ()
-  "Undo change made by `dw/org-present-hook'."
+(defun ff/org-present-quit-hook ()
+  "Undo change made by `ff/org-present-hook'."
   (setq-local face-remapping-alist '((default variable-pitch default)))
   (setq header-line-format nil)
   (org-present-small)
-  (org-remove-inline-images)
+  (org-link-preview-clear)
   (org-appear-mode 1))
 
-(defun dw/org-present-prev ()
+(defun ff/org-present-prev ()
   "Go to previous slide."
   (interactive)
   (org-present-prev)
-  (dw/org-present-prepare-slide))
+  (ff/org-present-prepare-slide))
 
-(defun dw/org-present-next ()
+(defun ff/org-present-next ()
   "Go to next slide."
   (interactive)
   (org-present-next)
-  (dw/org-present-prepare-slide))
+  (ff/org-present-prepare-slide))
 
+;; show emphasis markers (hidden by `org-hide-emphasis-markers') at point
 (use-package org-appear
-  :after org)
+  :hook
+  (org-mode . org-appear-mode))
 
 (use-package org-present
-  :after org-appear
   :hook
-  (org-present-mode . dw/org-present-hook)
+  (org-present-mode . ff/org-present-hook)
   (org-present-mode . visual-line-mode)
-  (org-present-mode-quit . dw/org-present-quit-hook)
+  (org-present-mode-quit . ff/org-present-quit-hook)
   :bind
   (:map org-present-mode-keymap
-        ("C-c C-f" . dw/org-present-next)
-        ("C-c C-b" . dw/org-present-prev)))
+        ("C-c C-f" . ff/org-present-next)
+        ("C-c C-b" . ff/org-present-prev)))
 
-(use-package ox-reveal)
+(use-package ox-reveal
+  :after ox
+  :demand t)
 
 (defun ff/org-reveal-output-file-name (orig-fun extension &optional subtreep pub-dir)
   "Use the org file's base name with .html extension for reveal exports."
@@ -299,7 +306,10 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
 (with-eval-after-load 'ox-reveal
   (let ((html-backend (org-export-get-backend 'html)))
     (when html-backend
-      (setf (org-export-backend-menu html-backend)
+      ;; set the slot at runtime: `setf' on the accessor fails when ox
+      ;; is not yet loaded while this form is macroexpanded
+      (aset html-backend
+            (cl-struct-slot-offset 'org-export-backend 'menu)
             '(104 "Export to HTML"
                   ((72 "As HTML buffer" org-html-export-as-html)
                    (104 "As HTML file" org-html-export-to-html)
@@ -344,14 +354,11 @@ Accounts for the title slide occupying index 0 when present."
       (user-error "HTML file not found: %s.  Export first" html-file))
     (browse-url url)))
 
-(define-key org-mode-map (kbd "C-c C-v") 'ff/org-reveal-goto-slide)
+(keymap-set org-mode-map "C-c S" #'ff/org-reveal-goto-slide)
 
 ;; -------------------------------------------------------------------
-;; Serve HTML files locally
+;; Serve HTML files locally (simple-httpd: see ff-programming-settings)
 ;; -------------------------------------------------------------------
-(use-package simple-httpd
-  :commands httpd-start httpd-stop)
-
 (defvar ff/httpd-serving-file nil
   "The HTML file currently being served.")
 
@@ -377,7 +384,7 @@ Stops any previously running instance first."
   (message "HTTP server stopped."))
 
 (with-eval-after-load 'embark
-  (define-key embark-file-map (kbd "W") #'ff/serve-html-file))
+  (keymap-set embark-file-map "W" #'ff/serve-html-file))
 
 (defun ff/org-roam-node-visit-other-window (node-cand)
   "Visit the org-roam node behind NODE-CAND in another window.
@@ -409,8 +416,11 @@ Intended as an `embark' action for the `org-roam-node' category."
          cape-dabbrev
          cape-dict)))
 
-(use-package nov)
-(use-package djvu)
+(use-package nov
+  :mode ("\\.epub\\'" . nov-mode))
+
+(use-package djvu
+  :defer t)
 
 (use-package org-roam
   :after org
@@ -440,17 +450,17 @@ Intended as an `embark' action for the `org-roam-node' category."
       "\n\n* %<%I:%M %p> - Log\n %U\n %a\n %i\n%?"
       :target (file+head "%<%Y%m%d%H%M>-log.org"
                          "#+title: ${title}\n\n")
-      :unarrowed t)
+      :unnarrowed t)
      ("s" "link notes" entry
       "\n\n* %<%I:%M %p> - Links\n %U\n %a\n %i\n** Description\n\n%?\n** Log Entries\n\n"
       :target (file+head "%<%Y%m%d%H%M>-link.org"
                          "#+title: ${title}\n\n")
-      :unarrowed t)
+      :unnarrowed t)
      ("p" "project note" plain
       "\n\n* %?"
       :target (file+head "%<%Y%m%d%H%M>-${slug}.org"
                          "#+title: ${title}\n#+CATEGORY: Project\n#+filetags: :%^{project}:\n\n")
-      :unarrowed t)
+      :unnarrowed t)
      ("t" "task" plain
       "* TODO ${title}\n%U\n\n%?"
       :target (file+head "journal/%<%Y%m%d%H%M>-${slug}.org"
@@ -460,8 +470,7 @@ Intended as an `embark' action for the `org-roam-node' category."
       "* Participants\n\n+ Fabian Franzelin\n\n* Notes\n\n%?\n\n* Todos"
       :target (file+head "journal/%<%Y%m%d%H%M>-${slug}.org"
                          "#+title: ${title} (%<%Y-%m-%d %a>)\n#+CATEGORY: Meeting\n\n")
-
-      :unarrowed t)))
+      :unnarrowed t)))
   ;; org-roam-dailies
   (org-roam-dailies-directory (expand-file-name "journal" org-roam-directory))
   (org-roam-dailies-capture-templates
@@ -470,13 +479,13 @@ Intended as an `embark' action for the `org-roam-node' category."
       :target (file+head+olp "inbox.org"
                              "#+title: Inbox\n\n"
                              ("%(format-time-string \"%B, %d.%m\")"))
-      :unarrowed t)
+      :unnarrowed t)
      ("w" "workday" plain
       "** %<[w%V] %a (%d.%m)> \n\n%?"
       :target (file+head+olp "clocking.org"
                              "#+title: Clocking\n\n"
                              ("%(format-time-string \"%B, %Y\")"))
-      :unarrowed t)))
+      :unnarrowed t)))
   :config
   ;; Filter out attachment sections (e.g. "Drawings") from org-roam DB
   (setq org-roam-db-node-include-function
@@ -484,7 +493,8 @@ Intended as an `embark' action for the `org-roam-node' category."
           (not (member "ATTACH" (org-get-tags)))))
 
   ;; better support for roam files, when using org-export
-  (require 'org-roam-export)
+  (with-eval-after-load 'ox
+    (require 'org-roam-export))
   ;; make sure that dailies are available
   (require 'org-roam-dailies)
   ;; display buffer
@@ -529,10 +539,13 @@ Intended as an `embark' action for the `org-roam-node' category."
 (use-package org-roam-ui
   :custom
   (org-roam-ui-sync-theme t)
-  (rg-roam-ui-follow-mode t)
   (org-roam-ui-browser-function 'browse-url-xdg-open)
   (org-roam-ui-open-on-start nil)
   (org-roam-ui-update-on-save t)
+  :config
+  ;; enabled here, since customizing the mode would load org-roam-ui
+  ;; at startup
+  (org-roam-ui-follow-mode 1)
   :bind
   (:map global-map
         ("C-x n u" . org-roam-ui-open)))
@@ -562,20 +575,21 @@ Intended as an `embark' action for the `org-roam-node' category."
 ;; Citations for org-files
 ;; -------------------------------------------------------------------
 (use-package citeproc
-  :after org)
+  :defer t)
 
-(require 'ox-latex)
 (customize-set-variable
  'org-latex-pdf-process
  '("latexmk -pdf -pdflatex='pdflatex -interaction nonstopmode' -shell-escape -bibtex %f"))
-(add-to-list 'org-latex-classes
-             '("scrartcl"
-               "\\documentclass[letterpaper]{scrartcl}"
-               ("\\section{%s}" . "\\section*{%s}")
-               ("\\subsection{%s}" . "\\subsection*{%s}")
-               ("\\subsubsection{%s}" . "\\subsubsection*{%s}")
-               ("\\paragraph{%s}" . "\\paragraph*{%s}")
-               ("\\subparagraph{%s}" . "\\subparagraph*{%s}")))
+
+(with-eval-after-load 'ox-latex
+  (add-to-list 'org-latex-classes
+               '("scrartcl"
+                 "\\documentclass[letterpaper]{scrartcl}"
+                 ("\\section{%s}" . "\\section*{%s}")
+                 ("\\subsection{%s}" . "\\subsection*{%s}")
+                 ("\\subsubsection{%s}" . "\\subsubsection*{%s}")
+                 ("\\paragraph{%s}" . "\\paragraph*{%s}")
+                 ("\\subparagraph{%s}" . "\\subparagraph*{%s}"))))
 
 (defun ff/citar-reference-notes-absolute-path ()
   "Load the absolute path to all literature notes."
@@ -612,18 +626,17 @@ Intended as an `embark' action for the `org-roam-node' category."
 
 (use-package citar-embark
   :after citar
-  :hook
-  (after-init . citar-embark-mode))
+  :demand t
+  :config
+  (citar-embark-mode 1))
 
 (defun ff/load-all-bibliography-pdf-file-entries ()
   "Load all bibliography entries that contain a pdf file as file link."
   (let ((all-entries-alist nil))
     (maphash (lambda (citekey files)
-               (mapcar (lambda (file)
-                         (when (string-equal (file-name-extension file) "pdf")
-                           (add-to-list 'all-entries-alist `(,(file-name-nondirectory file) . ,citekey))))
-
-                       files))
+               (dolist (file files)
+                 (when (string-equal (file-name-extension file) "pdf")
+                   (push (cons (file-name-nondirectory file) citekey) all-entries-alist))))
              (citar-get-files))
     all-entries-alist))
 
@@ -639,7 +652,7 @@ FILE-NAME: file name"
 CITEKEY: citation key in bibliography"
   (let ((file-name-pdf nil))
     (cond ((derived-mode-p 'pdf-view-mode)
-           (setq-local file-name-pdf (buffer-file-name)))
+           (setq file-name-pdf (buffer-file-name)))
           (t
            ;; check whether the bibliography entry links to a pdf file
            (let ((citekey (or citekey
@@ -647,15 +660,15 @@ CITEKEY: citation key in bibliography"
              (maphash (lambda (key value)
                         (let ((file-name (car value)))
                           (when (string-equal (file-name-extension file-name) "pdf")
-                            (setq-local file-name-pdf (car value)))))
+                            (setq file-name-pdf (car value)))))
                       (citar-get-files citekey)))))
     file-name-pdf))
 
 (defun ff/citar-get-pdf-page-number ()
   "Get the page number to which the note refers."
   (if (derived-mode-p 'pdf-view-mode)
-      (pdf-view-current-page))
-  (read-number "Page: "))
+      (pdf-view-current-page)
+    (read-number "Page: ")))
 
 (defun ff/citar-capture-org-roam-literature-note-for-entry (citekey &optional file-name-pdf file-page)
   "Capture a literature note with org-roam using citar as subsystem.
@@ -723,10 +736,10 @@ FILE-PAGE: page at which the annotation refers to"
       (ff/citar-capture-org-roam-literature-note-for-entry citekey))))
 
 (use-package citar-org-roam
-  :after org-roam
-  :commands citar-org-roam-mode
-  :hook
-  (after-init . citar-org-roam-mode)
+  :after (citar org-roam)
+  :demand t
+  :config
+  (citar-org-roam-mode 1)
   :bind
   (:map global-map
         ("C-x n l" . ff/org-roam-capture-literature-note)
@@ -752,41 +765,15 @@ FILE-PAGE: page at which the annotation refers to"
    '(("NEXT" . (:foreground "orange red" :weight bold))
      ("WAIT" . (:foreground "HotPink2" :weight bold))))
 
-  ;; Customize org-agenda
+  ;; Customize org-agenda (log settings: see `org' above)
   (customize-set-variable 'org-agenda-window-setup 'current-window)
   (customize-set-variable 'org-agenda-span 'week)
-  (customize-set-variable 'org-agenda-start-with-log-mode t)
-
-  ;; Make done tasks show up in the agenda log
-  (customize-set-variable 'org-log-done 'time)
-  (customize-set-variable 'org-log-into-drawer t)
 
   (customize-set-variable
    'org-columns-default-format
    "%20CATEGORY(Category) %65ITEM(Task) %TODO %6Effort(Estim){:}  %6CLOCKSUM(Clock) %TAGS")
 
-  (customize-set-variable
-   'org-agenda-custom-commands
-   `(("d" "Dashboard"
-      ((agenda "" ((org-deadline-warning-days 14)))
-       (todo "NEXT"
-             ((org-agenda-overriding-header "Next Actions")
-              (org-agenda-max-todos nil)))
-       (todo "WAIT"
-             ((org-agenda-overriding-header "Waiting for Action")
-              (org-agenda-max-todos nil)))
-       (todo "TODO"
-             ((org-agenda-overriding-header "Unprocessed Inbox Tasks")
-              (org-agenda-files '(,(expand-file-name "inbox.org" org-roam-dailies-directory)))
-              (org-agenda-text-search-extra-files nil)))
-       (alltodo "")))
-     ("n" "Next Tasks"
-      ((agenda "" ((org-deadline-warning-days 7)))
-       (todo "NEXT"
-             ((org-agenda-overriding-header "Next Tasks")))))
-     ("A" "Agenda and all TODOs"
-      ((agenda "")
-       (alltodo ""))))))
+  (customize-set-variable 'org-agenda-custom-commands (ff/org-agenda-custom-commands)))
 
 (use-package org-timeblock
   :custom
@@ -799,15 +786,21 @@ FILE-PAGE: page at which the annotation refers to"
 ;; Writing letters
 ;; -------------------------------------------------------------------
 
-(require 'ox-koma-letter)
-(add-to-list 'org-latex-classes
-             `("ff-letter"
-               ,(concat
-                 (f-read-text (expand-file-name "data/koma-letters/preambel.tex" emacs-config-home))
-                 "
+(with-eval-after-load 'ox
+  (require 'ox-koma-letter))
+
+(with-eval-after-load 'ox-latex
+  (add-to-list 'org-latex-classes
+               `("ff-letter"
+                 ,(concat
+                   (with-temp-buffer
+                     (insert-file-contents
+                      (expand-file-name "data/koma-letters/preambel.tex" emacs-config-home))
+                     (buffer-string))
+                   "
 \[DEFAULT-PACKAGES]
 \[PACKAGES]
-\[EXTRA]")))
+\[EXTRA]"))))
 
 (add-to-list 'org-latex-packages-alist '("ngerman" "babel" t) t)
 

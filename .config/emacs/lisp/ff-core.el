@@ -10,9 +10,27 @@
 (customize-set-variable 'user-mail-address "fabian.franzelin@gmail.com")
 (customize-set-variable 'inhibit-startup-echo-area-message (getenv "USER"))
 
-(setopt trusted-content
-        (list (expand-file-name "~/workspace/dotfiles/.config/emacs/")
-              (expand-file-name "~/workspace/")))
+;; Directories with my own content.  Elisp in there may be expanded
+;; by flymake (`trusted-content') and org-babel blocks may be
+;; evaluated without confirmation.  Third-party repositories cloned
+;; into ~/workspace are deliberately not trusted.
+(defvar ff/trusted-directories
+  (mapcar (lambda (dir) (file-name-as-directory (expand-file-name dir)))
+          (list emacs-config-home
+                "~/workspace/dotfiles/"
+                "~/workspace/dotfiles-work/"
+                "~/workspace/org/"
+                "~/workspace/org_personal/"))
+  "Directories whose content is trusted.")
+
+(defun ff/trusted-file-p (file)
+  "Return non-nil when FILE lies within `ff/trusted-directories'."
+  (when file
+    (let ((file (file-truename (expand-file-name file))))
+      (seq-some (lambda (dir) (file-in-directory-p file (file-truename dir)))
+                ff/trusted-directories))))
+
+(setopt trusted-content ff/trusted-directories)
 
 ;; -------------------------------------------------------------------
 ;; Daemon settings
@@ -41,8 +59,11 @@
 (require 'ff-ensure-system-packages)
 
 (defun ff/is-mobile ()
-  "Define small screen sizes as mobile."
-  (and (< (display-pixel-width) 750)
+  "Define small screen sizes as mobile.
+A daemon has no real display before the first client frame exists, so
+it is treated as a large screen."
+  (and (not (and (daemonp) (eq (selected-frame) terminal-frame)))
+       (< (display-pixel-width) 750)
        (< (display-pixel-height) 500)))
 
 ;; enables local variables per default
@@ -113,10 +134,10 @@
 
 ;; enable auto pair mode globally
 (electric-pair-mode t)
-(electric-indent-mode nil)
+;; RET inserts a plain newline; C-j (`newline-and-indent') indents
+(electric-indent-mode -1)
 
-(dolist (mode '(org-mode-hook))
-  (add-hook mode (lambda () (electric-pair-local-mode 0))))
+(add-hook 'org-mode-hook (lambda () (electric-pair-local-mode 0)))
 
 ;; save cursor position in files even when buffers are killed
 (save-place-mode t)
@@ -145,7 +166,7 @@ COMMAND: command to be executed"
 
 ;; the menu key shall trigger alt-x explicitly
 (keymap-global-set "<menu>" 'execute-extended-command)
-(define-key context-menu-mode-map [menu] nil)
+(keymap-set context-menu-mode-map "<menu>" nil)
 
 ;; convenient setting to move between open buffers
 (require 'repeat)
@@ -157,17 +178,18 @@ COMMAND: command to be executed"
   (interactive)
   (kill-buffer (current-buffer)))
 
-(keymap-global-set "C-x k" #'(lambda ()
-                               (interactive)
-                               (ff/repeat-command 'ff/kill-buffer-current)))
+(defvar-keymap ff/kill-buffer-repeat-map
+  :doc "Repeat map for killing buffers: C-x k k k ..."
+  :repeat t
+  "k" #'ff/kill-buffer-current)
+
+(keymap-global-set "C-x k" #'ff/kill-buffer-current)
 
 ;; make ESC quit prompts
 (keymap-global-set "<escape>" 'keyboard-escape-quit)
 
 ;; disable scroll lock mode permanently
-(defun do-nothing () "Does simply nothing." (interactive))
-(keymap-global-set "<Scroll_Lock>" 'do-nothing)
-(defvar scroll-lock-mode nil)
+(keymap-global-set "<Scroll_Lock>" #'ignore)
 
 ;; Window splitting
 (defun ff/split-window-right ()
@@ -211,19 +233,18 @@ COMMAND: command to be executed"
 
 (keymap-global-set "C-q" ff/window-key-map)
 
-;; https://www.emacswiki.org/emacs/Repeatable
-(defun ff/repeat-command (command)
-  "Repeat COMMAND."
-  (let ((repeat-previous-repeated-command command)
-        (repeat-message-function #'ignore)
-        (last-repeatable-command 'repeat))
-    (repeat nil)))
-
-;; make the undo/redo functions repeatable
+;; make the tab history navigation repeatable: C-c p p p / C-c n n n
 (tab-bar-history-mode 1)
 (setq tab-bar-history-limit 100)
-(keymap-global-set "C-c p" #'(lambda () (interactive) (ff/repeat-command 'tab-bar-history-back)))
-(keymap-global-set "C-c n" #'(lambda () (interactive) (ff/repeat-command 'tab-bar-history-forward)))
+
+(defvar-keymap ff/tab-bar-history-repeat-map
+  :doc "Repeat map for navigating the window configuration history."
+  :repeat t
+  "p" #'tab-bar-history-back
+  "n" #'tab-bar-history-forward)
+
+(keymap-global-set "C-c p" #'tab-bar-history-back)
+(keymap-global-set "C-c n" #'tab-bar-history-forward)
 
 ;; highlight current line
 (keymap-global-set "C-c h" 'global-hl-line-mode)
@@ -243,15 +264,15 @@ COMMAND: command to be executed"
 
 ;; use single keys for navigating in read-only buffers
 (with-eval-after-load 'view
-  (define-key view-mode-map "n" 'next-line)
-  (define-key view-mode-map "p" 'previous-line)
-  (define-key view-mode-map "f" 'forward-char)
-  (define-key view-mode-map "b" 'backward-char)
-  (define-key view-mode-map "a" 'beginning-of-visual-line)
-  (define-key view-mode-map "e" 'end-of-visual-line)
-  (define-key view-mode-map "l" 'recenter-top-bottom)
-  (define-key view-mode-map "k" 'ff/kill-buffer-current)
-  (define-key view-mode-map "q" 'View-exit))
+  (keymap-set view-mode-map "n" #'next-line)
+  (keymap-set view-mode-map "p" #'previous-line)
+  (keymap-set view-mode-map "f" #'forward-char)
+  (keymap-set view-mode-map "b" #'backward-char)
+  (keymap-set view-mode-map "a" #'beginning-of-visual-line)
+  (keymap-set view-mode-map "e" #'end-of-visual-line)
+  (keymap-set view-mode-map "l" #'recenter-top-bottom)
+  (keymap-set view-mode-map "k" #'ff/kill-buffer-current)
+  (keymap-set view-mode-map "q" #'View-exit))
 
 (keymap-global-set "C-c v" 'view-mode)
 
@@ -259,7 +280,78 @@ COMMAND: command to be executed"
 ;; Core packages
 ;; -------------------------------------------------------------
 
-;; make sure that the path environment from shell is available
+;; make sure that the path environment from shell is available.
+;; Starting an interactive login shell takes about a second, hence the
+;; imported environment is cached: Emacs starts with the cached values
+;; and refreshes them in the background.
+(defvar ff/shell-env-cache-file
+  (no-littering-expand-var-file-name "shell-env.eld")
+  "File caching the environment imported from the login shell.")
+
+(defvar ff/--initial-process-environment process-environment
+  "Environment Emacs was started with, before importing the shell's.")
+
+(defun ff/--shell-env-apply (env)
+  "Set the environment variables of the alist ENV."
+  (dolist (pair env)
+    (when (cdr pair)
+      (exec-path-from-shell-setenv (car pair) (cdr pair)))))
+
+(defun ff/--shell-env-save (env)
+  "Store the environment alist ENV in `ff/shell-env-cache-file'."
+  (with-temp-file ff/shell-env-cache-file
+    (prin1 env (current-buffer))))
+
+(defun ff/--shell-env-read ()
+  "Return the cached environment alist, or nil."
+  (when (file-readable-p ff/shell-env-cache-file)
+    (ignore-errors
+      (with-temp-buffer
+        (insert-file-contents ff/shell-env-cache-file)
+        (read (current-buffer))))))
+
+(defun ff/--shell-env-parse (buffer names)
+  "Return the alist of NAMES and values printed into BUFFER."
+  (with-current-buffer buffer
+    (goto-char (point-min))
+    (when (search-forward "__RESULT\0" nil t)
+      (let ((values (split-string (buffer-substring (point) (point-max)) "\0")))
+        (when (>= (length values) (length names))
+          (seq-mapn (lambda (name value)
+                      (cons name (unless (string-empty-p value) value)))
+                    names values))))))
+
+(defun ff/shell-env-refresh (&optional sync)
+  "Import the environment from the login shell and update the cache.
+Runs the shell asynchronously unless SYNC is non-nil."
+  (interactive)
+  (let ((process-environment ff/--initial-process-environment)
+        (names exec-path-from-shell-variables))
+    (if sync
+        (let ((env (exec-path-from-shell-getenvs names)))
+          (ff/--shell-env-apply env)
+          (ff/--shell-env-save env))
+      (let ((command (format "printf '__RESULT%s\\000' %s"
+                             (mapconcat (lambda (_) "\\000%s") names "")
+                             (mapconcat (lambda (name) (format "\"${%s-}\"" name))
+                                        names " "))))
+        (make-process
+         :name "ff-shell-env"
+         :buffer (generate-new-buffer " *ff-shell-env*")
+         :command (append (list (or (getenv "SHELL") shell-file-name))
+                          exec-path-from-shell-arguments
+                          (list "-c" command))
+         :connection-type 'pipe
+         :noquery t
+         :sentinel (lambda (process _event)
+                     (unless (process-live-p process)
+                       (let ((buffer (process-buffer process)))
+                         (when-let* (((zerop (process-exit-status process)))
+                                     (env (ff/--shell-env-parse buffer names)))
+                           (ff/--shell-env-apply env)
+                           (ff/--shell-env-save env))
+                         (kill-buffer buffer)))))))))
+
 (use-package exec-path-from-shell
   :unless (string-equal system-type "windows-nt")
   :demand t
@@ -275,7 +367,11 @@ COMMAND: command to be executed"
                                     "HISTFILE"
                                     "PASSWORD_STORE_DIR"))
   :config
-  (exec-path-from-shell-initialize))
+  (if-let* ((env (ff/--shell-env-read)))
+      (progn
+        (ff/--shell-env-apply env)
+        (run-with-idle-timer 3 nil #'ff/shell-env-refresh))
+    (ff/shell-env-refresh t)))
 
 ;; -------------------------------------------------------------------
 ;; Proxy management
@@ -355,7 +451,7 @@ COMMAND: command to be executed"
         ("C-h f" . helpful-callable)
         ("C-h v" . helpful-variable)
         ("C-h k" . helpful-key)
-        ("C-c C-d" . helpful-at-point)
+        ("C-c d" . helpful-at-point)
         ("C-h F" . helpful-function)
         ("C-h C" . helpful-command)))
 
@@ -379,23 +475,25 @@ COMMAND: command to be executed"
 
 ;; -------------------------------------------------------------------
 ;; Tramp
+(customize-set-variable 'vc-handled-backends '(Git))
+
 (use-package tramp
   :straight (:type built-in)
+  :defer t
   :custom
   (tramp-terminal-type "dumb")
   (tramp-default-method "ssh")
   (tramp-use-ssh-controlmaster-options nil)
-  (vc-handled-backends '(Git))
   (tramp-verbose 3)
   (tramp-auto-save-directory (expand-file-name "tramp/backups" no-littering-var-directory))
   (tramp-persistency-file-name (expand-file-name "tramp/persistency_data" no-littering-var-directory))
-  ;; make sure vc stuff is not making tramp slower
-  (vc-ignore-dir-regexp (format "%s\\|%s"
-		                vc-ignore-dir-regexp
-		                tramp-file-name-regexp))
   ;; https://www.gnu.org/software/emacs/manual/html_node/tramp/Password-handling.html
   (ange-ftp-netrc-filename (expand-file-name "authinfo.gpg" (getenv "PASSWORD_STORE_DIR")))
   :config
+  ;; make sure vc stuff is not making tramp slower
+  (setq vc-ignore-dir-regexp (format "%s\\|%s"
+                                     vc-ignore-dir-regexp
+                                     tramp-file-name-regexp))
   (put 'temporary-file-directory 'standard-value '("/tmp"))
   ;; Use remote PATH on tramp
   (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
@@ -408,14 +506,15 @@ COMMAND: command to be executed"
   "Execute a remote COMMAND directly on HOST via TRAMP using PROTOCOL and return output.
 USER specifies the remote user.  ARGS is a list of command arguments.
 
-Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \"your-username\" \"ls\" '(\"-l\" \"/tmp\")))"
+Example usage:
+  (ff/tramp-call-process-direct \"ssh\" \"host\" \"user\" \"ls\" \\='(\"-l\" \"/tmp\"))"
   (let* ((tramp-program (format "/%s:%s@%s:/bin/%s" protocol user host command))
          (process-buffer (generate-new-buffer "*tramp-output*")))
     (message "Executing remote command: %s %S" tramp-program args)
     (with-current-buffer process-buffer
-      (apply 'call-process tramp-program nil (current-buffer) nil args))
-    (prog1 (buffer-string)
-      (kill-buffer process-buffer))))
+      (apply #'call-process tramp-program nil (current-buffer) nil args)
+      (prog1 (buffer-string)
+        (kill-buffer process-buffer)))))
 
 ;; -------------------------------------------------------------------
 ;; Transpose frame
@@ -444,16 +543,16 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
     (dolist (buf (buffer-list))
       (when (eq (buffer-local-value 'major-mode buf) 'dired-mode)
         (kill-buffer buf)
-        (cl-incf count)))
+        (setq count (1+ count))))
     (message "Killed %d Dired buffer(s)" count)))
 
 ;; rename buffer content: C-x C-q, (wdired) C-c C-c to apply and C-c
 ;; ESC to cancel copy path of file: 0 w in dired buffer
 (use-package dired
   :straight (:type built-in)
-  :after async
   :custom
-  (dired-auto-revert-buffer nil) ; Auto update when buffer is revisited
+  ;; dired buffers are kept up to date by `auto-revert-mode' (see hook)
+  (dired-auto-revert-buffer nil)
   (dired-dwim-target t)
   (dired-recursive-deletes 'always)
   (dired-recursive-copies 'always)
@@ -462,10 +561,12 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
   (dired-hide-details-hide-symlink-targets nil)
   (dired-mouse-drag-files t)
   (dired-vc-rename-file t)
+  (dired-movement-style 'cycle)
+  (dired-filename-display-length 'window)
   :init
-  (require 'dired-x)
   (autoload 'dired-omit-mode "dired-x")
   :config
+  (require 'dired-x)
   ;; `dired-vc-rename-file' uses `vc-rename-file' which fails when the
   ;; source and destination live in different VC roots (e.g. moving a
   ;; file between two different git repositories). Detect that case and
@@ -488,8 +589,6 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
             (funcall orig-fun file newname ok-if-already-exists))
         (funcall orig-fun file newname ok-if-already-exists))))
   (advice-add 'dired-rename-file :around #'ff/dired-rename-file-cross-vc)
-  (setopt dired-movement-style 'cycle
-          dired-filename-display-length 'window)
   :hook
   (dired-mode . auto-revert-mode)
   (dired-mode . dired-hide-details-mode)
@@ -502,8 +601,8 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
         ("TAB" . dired-find-file)))
 
 (use-package diredfl
-  :config
-  (diredfl-global-mode 1))
+  :hook
+  (dired-mode . diredfl-mode))
 
 (use-package dired-hide-dotfiles
   :after dired
@@ -523,6 +622,7 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
         ("<backtab>" . dired-subtree-toggle)))
 
 (use-package dired-git-info
+  :after dired
   :init
   (with-eval-after-load 'dired-git-info
     ;; Disable `dired-hide-details-mode' when `dired-git-info-mode' is
@@ -556,8 +656,8 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
     (async-shell-command "gio trash --empty")))
 
 (use-package dwim-shell-command
-  :init
-  (require 'dwim-shell-commands)
+  :commands (dwim-shell-command dwim-shell-command-on-marked-files)
+  :preface
   (defun ff/dwim-shell-commands-trash ()
     "Trash marked files asynchronously."
     (interactive)
@@ -584,7 +684,7 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
      :utils "set_keyboard_layout"
      :silent-success t))
   (defun ff/dwim-shell-commands-rebot ()
-    "Set default keyboard layout."
+    "Convert the marked robot framework xml files to html reports."
     (interactive)
     (dwim-shell-command-on-marked-files
      "Launch rebot to convert xml files to html reports."
@@ -592,7 +692,7 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
      :utils "rebot"
      :silent-success t))
   (defun ff/dwim-shell-commands-mount-pauline ()
-    "Set default keyboard layout."
+    "Mount Pauline's hard drives via sshfs."
     (interactive)
     (dwim-shell-command-on-marked-files
      "Mount Pauline's hard drives via sshfs."
@@ -639,35 +739,39 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
      "nmcli connection down pauline-vpn"
      :utils "nmcli"
      :silent-success t))
+  (defun ff/vpn-connect ()
+    "Connect to the VPN of the current machine."
+    (interactive)
+    (if (ff/work-machine-p)
+        (ff/dwim-shell-commands-osd-vpn-connect)
+      (ff/dwim-shell-commands-wireguard-connect)))
+  (defun ff/vpn-disconnect ()
+    "Disconnect from the VPN of the current machine."
+    (interactive)
+    (if (ff/work-machine-p)
+        (ff/dwim-shell-commands-osd-vpn-disconnect)
+      (ff/dwim-shell-commands-wireguard-disconnect)))
+  :init
+  (with-eval-after-load 'dired
+    (keymap-set dired-mode-map "<remap> <dired-do-async-shell-command>" #'dwim-shell-command)
+    (keymap-set dired-mode-map "<remap> <dired-do-shell-command>" #'dwim-shell-command)
+    (keymap-set dired-mode-map "<remap> <dired-smart-shell-command>" #'dwim-shell-command)
+    (keymap-set dired-mode-map "C-d j" #'dwim-shell-commands-join-as-pdf)
+    (keymap-set dired-mode-map "C-d r" #'dwim-shell-commands-reorient-image)
+    (keymap-set dired-mode-map "C-d v" #'dwim-shell-commands-video-to-mp3)
+    (keymap-set dired-mode-map "C-d m" #'dwim-shell-commands-audio-to-mp3)
+    (keymap-set dired-mode-map "C-d z" #'dwim-shell-commands-zip)
+    (keymap-set dired-mode-map "C-d o" #'ff/dwim-shell-commands-rebot)
+    (keymap-set dired-mode-map "D" #'ff/dwim-shell-commands-trash))
   :bind
-  (:map
-   dired-mode-map
-   ([remap dired-do-async-shell-command] . dwim-shell-command)
-   ([remap dired-do-shell-command] . dwim-shell-command)
-   ([remap dired-smart-shell-command] . dwim-shell-command)
-   ("C-d j" . dwim-shell-commands-join-as-pdf)
-   ("C-d r" . dwim-shell-commands-reorient-image)
-   ("C-d v" . dwim-shell-commands-video-to-mp3)
-   ("C-d m" . dwim-shell-commands-audio-to-mp3)
-   ("D" . ff/dwim-shell-commands-trash)
-   ("C-d z" . dwim-shell-commands-zip)
-   ("C-d o" . ff/dwim-shell-commands-rebot)
-   :map global-map
-   ("C-x D g" . dwim-shell-commands-kill-gpg-agent)
-   ("C-x D p" . dwim-shell-commands-kill-process)
-   ("C-x D s" . ff/dwim-shell-commands-add-ssh-keys)
-   ("C-x D k" . ff/dwim-shell-commands-set-keyboard-layout)
-   ("C-x D m" . ff/dwim-shell-commands-mount-pauline)
-   ("C-x D c" . (lambda ()
-                  (interactive)
-                  (if (string= (system-name) "FEWI-C-0007J")
-                      (ff/dwim-shell-commands-osd-vpn-connect)
-                    (ff/dwim-shell-commands-wireguard-connect))))
-   ("C-x D d" . (lambda ()
-                  (interactive)
-                  (if (string= (system-name) "FEWI-C-0007J")
-                      (ff/dwim-shell-commands-osd-vpn-disconnect)
-                    (ff/dwim-shell-commands-wireguard-disconnect))))))
+  (:map global-map
+        ("C-x D g" . dwim-shell-commands-kill-gpg-agent)
+        ("C-x D p" . dwim-shell-commands-kill-process)
+        ("C-x D s" . ff/dwim-shell-commands-add-ssh-keys)
+        ("C-x D k" . ff/dwim-shell-commands-set-keyboard-layout)
+        ("C-x D m" . ff/dwim-shell-commands-mount-pauline)
+        ("C-x D c" . ff/vpn-connect)
+        ("C-x D d" . ff/vpn-disconnect)))
 
 ;; -------------------------------------------------------------------
 ;; Undo tree - make undos more powerful
@@ -700,16 +804,32 @@ Example usage: (message (my/tramp-call-process-direct \"your-remote-host.com\" \
 ;; https://vxlabs.com/2021/03/21/gnupg-pinentry-via-the-emacs-minibuffer/
 (customize-set-variable 'epa-pinentry-mode 'loopback)
 
-(defun ff/unlock-first-gpg-key (&rest _)
+(defvar ff/gpg-unlock-cache-seconds 300
+  "Seconds after a successful unlock during which no new unlock is attempted.
+Keep this below the `default-cache-ttl' of gpg-agent (600 seconds).")
+
+(defvar ff/--gpg-last-unlock nil
+  "Time of the last successful unlock by `ff/unlock-first-gpg-key'.")
+
+(defun ff/unlock-first-gpg-key-maybe (&rest _)
+  "Unlock the first GPG key unless it was unlocked recently.
+See `ff/gpg-unlock-cache-seconds'.  Always returns t, so it can be used
+as :before-while advice without blocking the advised function."
+  (unless (and ff/--gpg-last-unlock
+               (< (float-time (time-since ff/--gpg-last-unlock))
+                  ff/gpg-unlock-cache-seconds))
+    (ff/unlock-first-gpg-key))
+  t)
+
+(defun ff/unlock-first-gpg-key ()
   "Identify the first available private GPG key and unlock it by signing a test string.
-Allow up to three passphrase attempts.
-Returns t so it can be used as :before-while advice without blocking the advised function."
+Allow up to three passphrase attempts.  Returns t."
   (interactive)
   (let* ((context (epg-make-context 'OpenPGP))
          ;; Filter for secret/private keys only
          (keys (epg-list-keys context nil t)))
     (if (null keys)
-        (progn (message "No private GPG keys found.") t)
+        (message "No private GPG keys found.")
       (let* ((first-key (car keys))
              (key-id (epg-sub-key-id (car (epg-key-sub-key-list first-key))))
              (attempts 0)
@@ -725,18 +845,20 @@ Returns t so it can be used as :before-while advice without blocking the advised
               (progn
                 ;; Attempt to sign a dummy string to trigger the pinentry/unlock
                 (epg-sign-string context "unlock-test" 'detach)
+                (setq ff/--gpg-last-unlock (current-time))
                 (message "Successfully unlocked key: %s" key-id)
                 (setq done t))
             (error
              (if (and (eq (car err) 'epg-error) prompted (< attempts 3))
                  (message "Failed to unlock key %s; try again." key-id)
                (message "Failed to unlock key %s: %s" key-id (error-message-string err))
-               (setq done t)))))
-        t))))
+               (setq done t)))))))
+    t))
 
-(keymap-global-set "C-c C-g" 'ff/unlock-first-gpg-key)
+(keymap-global-set "C-c g" 'ff/unlock-first-gpg-key)
 
 (use-package pass
+  :commands pass
   :custom (pass-show-keybindings nil))
 
 ;; -------------------------------------------------------------------
@@ -833,14 +955,24 @@ completion or `M-x' prompt) is active."
 ;; -------------------------------------------------------------------
 (setopt grep-use-headings t)
 
+(ff/ensure-apt-package "ripgrep" "rg")
+
 (use-package rg
   :straight (rg :type git :host github :repo "fabianfranzelin/rg.el")
   :preface
-  (ff/ensure-apt-package "ripgrep" "rg")
-  :hook
-  (after-init . rg-enable-menu)
+  (defun ff/rg-menu ()
+    "Load rg and show its menu."
+    (interactive)
+    (require 'rg)
+    (call-interactively #'rg-menu))
+  :bind
+  ("C-c s" . ff/rg-menu)
   :config
-  (rg-define-search ff/rg-current-dir
+  (rg-enable-menu)
+  ;; `eval' delays expanding the autoloaded `rg-define-search' macro,
+  ;; which would otherwise load rg while Emacs starts
+  (eval
+   '(rg-define-search ff/rg-current-dir
     "Search for thing at point in files matching the current file
     under the current directory."
     :dir current
@@ -848,30 +980,32 @@ completion or `M-x' prompt) is active."
     :query ask
     :format literal
     :menu ("Search" "a" "(ff) Current folder"))
-  (rg-define-search ff/rg-current-project
+   t)
+  (eval
+   '(rg-define-search ff/rg-current-project
     "Search for thing at point in files matching the current file
     under the project directory."
-    :dir (locate-dominating-file default-directory ".git")
+    :dir (ff/project-root)
     :flags ("--hidden")
     :query ask
     :format literal
-    :menu ("Search" "P" "(ff) Project")))
+    :menu ("Search" "P" "(ff) Project"))
+   t))
 
 ;; -------------------------------------------------------------------
 ;; Fuzzy finder like fzf: In contrast to project.el it includes also
 ;; files that are not under version control
 ;; -------------------------------------------------------------------
 (use-package affe
-  :after embark
   :preface
-  (defun ff/affe-find (dir)
-    "Start the fuzzy find in the current directory.
-    DIR: directory"
-    (affe-find dir))
-  (defun ff/affe-grep (dir)
-    "Start the fuzzy grep in the current directory.
-    DIR: directory"
-    (affe-grep dir))
+  (defun ff/affe-find-here ()
+    "Start the fuzzy find in the current directory."
+    (interactive)
+    (affe-find default-directory))
+  (defun ff/affe-grep-here ()
+    "Start the fuzzy grep in the current directory."
+    (interactive)
+    (affe-grep default-directory))
   ;; search also in hidden and ignored files by git
   :custom
   ;; Extend the search for hidden and ignored (-uu) as well as for a
@@ -884,21 +1018,23 @@ completion or `M-x' prompt) is active."
    (cond
     ((executable-find "rg") "rg -uu -s --null --color=never --max-columns=1000 --no-heading --line-number -v ^$ .")
     (t "grep -I -r --exclude=.* --exclude-dir=.* --null --color=never --line-number -v ^$")))
+  :init
+  (with-eval-after-load 'embark
+    (keymap-set embark-file-map "a" #'affe-find))
   :config
   ;; use orderless as expression compiler
-  (defun affe-orderless-regexp-compiler (input _type _ignorecase)
+  (defun ff/affe-orderless-regexp-compiler (input _type _ignorecase)
+    "Compile INPUT with orderless for affe."
     (setq input (cdr (orderless-compile input)))
     (cons input (apply-partially #'orderless--highlight input t)))
-  (customize-set-variable 'affe-regexp-compiler #'affe-orderless-regexp-compiler)
+  (setq affe-regexp-compiler #'ff/affe-orderless-regexp-compiler)
   :bind
   (:map global-map
         ("M-s a g" . affe-grep)
-        ("M-s a G" . (lambda () (interactive) (ff/affe-grep default-directory)))
+        ("M-s a G" . ff/affe-grep-here)
         :map project-prefix-map
         ("a" . affe-find)
-        ("A" . (lambda () (interactive) (ff/affe-find default-directory)))
-        :map embark-file-map
-        ("a" . ff/affe-find)))
+        ("A" . ff/affe-find-here)))
 
 ;; -------------------------------------------------------------------
 ;; Dogears: automatically bookmarks positions in buffers
@@ -909,11 +1045,16 @@ completion or `M-x' prompt) is active."
   :custom
   (dogears-idle 0.2)
   (dogears-limit 50)
-  ;; These bindings are optional, of course:
+  :init
+  (defvar-keymap ff/dogears-repeat-map
+    :doc "Repeat map for navigating dogears: M-g M-b M-b ..."
+    :repeat t
+    "M-b" #'dogears-back
+    "M-f" #'dogears-forward)
   :bind
   (:map global-map
-        ("M-g M-b" . (lambda () (interactive) (ff/repeat-command 'dogears-back)))
-        ("M-g M-f" . (lambda () (interactive) (ff/repeat-command 'dogears-forward)))))
+        ("M-g M-b" . dogears-back)
+        ("M-g M-f" . dogears-forward)))
 
 ;; -------------------------------------------------------------------
 ;; Drag stuff around with M-up/down
@@ -930,7 +1071,7 @@ completion or `M-x' prompt) is active."
 ;; -------------------------------------------------------------------
 ;; Yasnippet
 ;; -------------------------------------------------------------------
-(defun yas-rst-mode-labels (text)
+(defun ff/yas-rst-label (text)
   "Create labels for sections in rst.
 TEXT: title"
   (downcase (replace-regexp-in-string " \\|:\\|-" "_" text)))
@@ -938,45 +1079,43 @@ TEXT: title"
 (use-package yasnippet
   :custom
   (yas-wrap-around-region t)
+  (yas-verbosity 1)
   :hook
   ;; enable yas everywhere
   (after-init . yas-global-mode)
-  :config
-  (setq yas-verbosity 1)
   :bind
   (:map global-map
-        ("C-c C-y" . yas-insert-snippet)))
+        ("C-c y" . yas-insert-snippet)))
 
 (use-package yasnippet-snippets
   :after yasnippet)
 
 (with-eval-after-load 'yasnippet-snippets
   ;; make snippets available in ts-modes when not already available
-  (mapcar (lambda (element)
-            (let* ((parent-mode (car element))
-                   (target-mode (cdr element))
-                   (target-folder (expand-file-name target-mode yasnippet-snippets-dir)))
-              (unless (file-exists-p target-folder)
-                (make-directory target-folder t)
-                (with-temp-buffer
-                  (insert parent-mode)
-                  (write-file (expand-file-name ".yas-parents" target-folder))))))
-          '(("sh-mode" . "bash-ts-mode")
-            ("js-mode" . "js-ts-mode")
-            ("typescript-mode" . "typescript-ts-mode")
-            ("json-mode" . "json-ts-mode")
-            ("css-mode" . "css-ts-mode")
-            ("c-mode" . "c-ts-mode")
-            ("c++-mode" . "c++-ts-mode")
-            ("java-mode" . "java-ts-mode")
-            ("python-mode" . "python-ts-mode")
-            ("dockerfile-mode" . "dockerfile-ts-mode")
-            ("cmake-mode" . "cmake-ts-mode")
-            ("yaml-mode" . "yaml-ts-mode")
-            ("markdown-mode" . "markdown-ts-mode")))
+  (dolist (element
+           '(("sh-mode" . "bash-ts-mode")
+             ("js-mode" . "js-ts-mode")
+             ("typescript-mode" . "typescript-ts-mode")
+             ("json-mode" . "json-ts-mode")
+             ("css-mode" . "css-ts-mode")
+             ("c-mode" . "c-ts-mode")
+             ("c++-mode" . "c++-ts-mode")
+             ("java-mode" . "java-ts-mode")
+             ("python-mode" . "python-ts-mode")
+             ("dockerfile-mode" . "dockerfile-ts-mode")
+             ("cmake-mode" . "cmake-ts-mode")
+             ("yaml-mode" . "yaml-ts-mode")
+             ("markdown-mode" . "markdown-ts-mode")))
+    (let* ((parent-mode (car element))
+           (target-mode (cdr element))
+           (target-folder (expand-file-name target-mode yasnippet-snippets-dir)))
+      (unless (file-exists-p target-folder)
+        (make-directory target-folder t)
+        (with-temp-file (expand-file-name ".yas-parents" target-folder)
+          (insert parent-mode)))))
 
   ;; update snippet directories
-  ;; add pesonal snippets directory
+  ;; add personal snippets directory
   (customize-set-variable 'yas-snippet-dirs `(,(expand-file-name "snippets/" emacs-config-home)
                                               ,yasnippet-snippets-dir)))
 
@@ -993,10 +1132,16 @@ TEXT: title"
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Zoom globally for all buffers
 (use-package zoom-frm
+  :init
+  (defvar-keymap ff/zoom-frm-repeat-map
+    :doc "Repeat map for zooming: C-c + + + ..."
+    :repeat t
+    "+" #'zoom-frm-in
+    "-" #'zoom-frm-out)
   :bind
   (:map global-map
-        ("C-c +" . (lambda () (interactive) (ff/repeat-command 'zoom-frm-in)))
-        ("C-c -" . (lambda () (interactive) (ff/repeat-command 'zoom-frm-out)))))
+        ("C-c +" . zoom-frm-in)
+        ("C-c -" . zoom-frm-out)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Rotate and save images
@@ -1008,8 +1153,7 @@ TEXT: title"
         ;; Extract the visual rotation angle from the active display properties
         (img (get-text-property (point-min) 'display)))
     (if (and file (derived-mode-p 'image-mode))
-        (let ((rotation (if (eq (car-safe img) 'image) (or (plist-get (cdr img) :rotation) 0) 0))
-              (quoted-file (shell-quote-argument file)))
+        (let ((rotation (if (eq (car-safe img) 'image) (or (plist-get (cdr img) :rotation) 0) 0)))
 
           ;; Step 1: Save native buffer data if it was modified (e.g., via 'i c' crop)
           (when (buffer-modified-p)
@@ -1021,7 +1165,7 @@ TEXT: title"
           (if (= rotation 0)
               (message "Image saved successfully (cropped).")
             ;; Execute mogrify to perform an in-place rotation on the disk file
-            (shell-command (format "mogrify -rotate %d %s" rotation quoted-file))
+            (call-process "mogrify" nil nil nil "-rotate" (number-to-string rotation) file)
             (message "Image saved successfully (cropped and rotated %d degrees)." rotation))
 
           ;; Step 3: Flush Emacs render cache, reload the clean file, and unmark modified flag

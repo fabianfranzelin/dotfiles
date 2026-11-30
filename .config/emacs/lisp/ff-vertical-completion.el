@@ -43,14 +43,23 @@ ARG: position"
     (delete-char -1)))
 
 (defun ff/minibuffer-move-to-dir (dir)
-  "Go the the specified directory when completing file names.
-DIR: directory"
-  (interactive "p")
+  "Go to the directory DIR when completing file names.
+Otherwise move to the beginning of the line."
   (cond (minibuffer-completing-file-name
          (delete-minibuffer-contents)
          (insert (substitute-in-file-name dir)))
         (t
-         (move-beginning-of-line 0))))
+         (move-beginning-of-line 1))))
+
+(defun ff/minibuffer-move-to-root ()
+  "Go to the root directory when completing file names."
+  (interactive)
+  (ff/minibuffer-move-to-dir "/"))
+
+(defun ff/minibuffer-move-to-home ()
+  "Go to the home directory when completing file names."
+  (interactive)
+  (ff/minibuffer-move-to-dir "~/"))
 
 (use-package vertico
   :hook
@@ -78,8 +87,8 @@ DIR: directory"
         ("C-j" . vertico-exit-input)
         :map minibuffer-local-map
         ("C-l" . ff/minibuffer-backward-kill)
-        ("C-a" . (lambda() (interactive) (ff/minibuffer-move-to-dir "/")))
-        ("C-o" . (lambda() (interactive) (ff/minibuffer-move-to-dir "~/")))
+        ("C-a" . ff/minibuffer-move-to-root)
+        ("C-o" . ff/minibuffer-move-to-home)
         ;; disable arrow keys, we are in Emacs
         ("<left>" . nil)
         ("<right>" . nil)
@@ -146,15 +155,16 @@ DIR: directory"
                    (bound-and-true-p vertico--input)
                    (eq (current-local-map) read-passwd-map)))))
   ;; move candidates to minibuffer
-  (defun corfu-move-to-minibuffer ()
+  (defun ff/corfu-move-to-minibuffer ()
+    "Move the corfu candidates to the minibuffer."
     (interactive)
     (pcase completion-in-region--data
       (`(,beg ,end ,table ,pred ,extras)
        (let ((completion-extra-properties extras)
              completion-cycle-threshold completion-cycling)
          (consult-completion-in-region beg end table pred)))))
-  (keymap-set corfu-map "M-m" #'corfu-move-to-minibuffer)
-  (add-to-list 'corfu-continue-commands #'corfu-move-to-minibuffer)
+  (keymap-set corfu-map "M-m" #'ff/corfu-move-to-minibuffer)
+  (add-to-list 'corfu-continue-commands #'ff/corfu-move-to-minibuffer)
 
   (setq corfu-popupinfo-delay '(1.25 . 0.5))
   (corfu-popupinfo-mode 1) ; shows documentation after `corfu-popupinfo-delay'
@@ -294,7 +304,7 @@ DIR: directory"
   :hook
   (vertico-mode . marginalia-mode))
 
-(defun sudo-find-file (file)
+(defun ff/sudo-find-file (file)
   "Open FILE as root."
   (interactive "FOpen file as root: ")
   (when (file-writable-p file)
@@ -321,7 +331,7 @@ DIR: directory"
   ;; options via C-h. See
   ;; https://github.com/oantolin/embark/wiki/Additional-Configuration#use-which-key-like-a-key-menu-prompt
   ;; for details
-  (defun embark-which-key-indicator ()
+  (defun ff/embark-which-key-indicator ()
     "An embark indicator that displays keymaps using which-key.
 The which-key help message will show the type and value of the
 current target followed by an ellipsis if there are further
@@ -345,19 +355,19 @@ targets."
                      (not (string-suffix-p "-argument" (cdr binding))))))))
 
   (setq embark-indicators
-        '(embark-which-key-indicator
+        '(ff/embark-which-key-indicator
           embark-highlight-indicator
           embark-isearch-highlight-indicator))
 
-  (defun embark-hide-which-key-indicator (fn &rest args)
+  (defun ff/embark-hide-which-key-indicator (fn &rest args)
     "Hide the which-key indicator immediately when using the completing-read prompter."
     (which-key--hide-popup-ignore-command)
     (let ((embark-indicators
-           (remq #'embark-which-key-indicator embark-indicators)))
+           (remq #'ff/embark-which-key-indicator embark-indicators)))
       (apply fn args)))
 
   (advice-add #'embark-completing-read-prompter
-              :around #'embark-hide-which-key-indicator)
+              :around #'ff/embark-hide-which-key-indicator)
   :bind
   (:map global-map
         ("C-." . embark-act)
@@ -367,7 +377,7 @@ targets."
         ("C-." . embark-act)
         ("C-," . embark-act-all)
         :map embark-file-map
-        ("S" . sudo-find-file)))
+        ("S" . ff/sudo-find-file)))
 
 (use-package embark-consult
   :after (embark consult)

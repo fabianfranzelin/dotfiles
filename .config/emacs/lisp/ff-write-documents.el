@@ -26,7 +26,7 @@
 (use-package markdown-ts-mode
   :straight (:type built-in)
   :mode
-  ("\\.md$" . markdown-ts-mode)
+  ("\\.md\\'" . markdown-ts-mode)
   :hook
   (markdown-ts-mode . eglot-ensure)
   (markdown-ts-mode . ff/configure-prose-flymake)
@@ -68,11 +68,10 @@
 (use-package rst
   :straight (:type built-in)
   :mode
-  ("\\.rst$" . rst-mode)
-  ("\\.rest$" . rst-mode)
-  ("\\.inc$" . rst-mode)
+  ("\\.rst\\'" . rst-mode)
+  ("\\.rest\\'" . rst-mode)
+  ("\\.inc\\'" . rst-mode)
   :hook
-  (rst-mode . pyvenv-mode) ;; enable support of virtual environments
   (rst-mode . ff/configure-rst-mode)
   (rst-mode . eglot-ensure))
 
@@ -82,8 +81,8 @@
 (with-eval-after-load 'eglot
   ;; Sphinx, rst-mode
   ;; make esbonio the default lsp server for rst-mode
-  ;; currently only version 0.15 works
-  (ff/ensure-python-package "esbonio==0.16.4" nil "esbonio")
+  ;; currently only version 0.16.4 works
+  (ff/ensure-python-package "esbonio" "0.16.4" "esbonio")
 
   (defclass eglot-esbonio (eglot-lsp-server) ()
     :documentation "Esbonio Language Server.")
@@ -96,31 +95,56 @@
               :server (:logLevel "debug" :enableLivePreview t :enableScrollSync t)))
 
   (add-to-list 'eglot-server-programs
-               `(rst-mode . (eglot-esbonio
-                             "python3" "-m" "esbonio"))))
+               '(rst-mode . (eglot-esbonio "esbonio"))))
 
 ;; RST backend for org-export
 (use-package ox-rst
-  :after org)
+  :after ox
+  :demand t)
 
 ;; -------------------------------------------------------------------
 ;; Plantuml & Graphviz mode
 ;; -------------------------------------------------------------------
-(defun ff/plantuml-create-svg (source_filename)
-  "Create SVG from current puml file.
-SOURCE_FILENAME: filename to the puml file."
-  (interactive)
-  (message "Converting %s" source_filename)
-  (call-process-shell-command (concat
-                               "java "
-                               "-jar "
-                               plantuml-jar-path " "
-                               source_filename " "
-                               (string-join plantuml-jar-args " ") " "
-                               "-tsvg"))
-  (message "Conversion succeeded."))
+(ff/ensure-apt-package "graphviz" "dot")
 
-(defun ff/plantum-preview ()
+(defvar ff/plantuml-version "1.2026.2"
+  "Version number of the plantuml jar.")
+(defvar ff/plantuml-jar
+  (expand-file-name (format "plantuml/plantuml-%s.jar" ff/plantuml-version)
+                    no-littering-var-directory)
+  "Path to the plantuml jar.")
+(defvar ff/plantuml-url
+  (format "https://github.com/plantuml/plantuml/releases/download/v%s/%s"
+          ff/plantuml-version (file-name-nondirectory ff/plantuml-jar))
+  "URL to download plantuml from github.")
+(defvar ff/plantuml-jar-args
+  (list "-charset" "UTF-8" "-DRELATIVE_INCLUDE=\".\"" "-Djava.awt.headless=true")
+  "Arguments passed to the plantuml jar.")
+
+;; plantuml setup for org-babel
+(setq org-plantuml-jar-path ff/plantuml-jar
+      org-plantuml-args ff/plantuml-jar-args)
+
+(defun ff/plantuml-install ()
+  "Download the plantuml jar unless it is already installed.
+Consider using (plantuml-download-jar) as alternative."
+  (interactive)
+  (unless (file-exists-p ff/plantuml-jar)
+    (make-directory (file-name-directory ff/plantuml-jar) t)
+    (message "[plantuml] Downloading to %s" ff/plantuml-jar)
+    (url-copy-file ff/plantuml-url ff/plantuml-jar)))
+
+(defun ff/plantuml-create-svg (source-filename)
+  "Create an SVG from the plantuml file SOURCE-FILENAME."
+  (interactive (list (buffer-file-name)))
+  (message "Converting %s" source-filename)
+  (if (zerop (apply #'call-process "java" nil nil nil
+                    "-jar" plantuml-jar-path source-filename
+                    (append plantuml-jar-args '("-tsvg"))))
+      (message "Conversion succeeded.")
+    (message "Conversion of %s failed." source-filename)))
+
+(defun ff/plantuml-preview ()
   "First, delete the preview window if present, then compile puml file."
   (interactive)
   ;; delete current preview window if visible
@@ -129,63 +153,31 @@ SOURCE_FILENAME: filename to the puml file."
   ;; run actual plantuml preview with 4=new frame setting
   (plantuml-preview 0))
 
-(require 'url)
-(defun ff/plantuml-download (url jar-path)
-  "Download and install zip archives.
-
-URL: download URL
-JAR-PATH: expected binary file in the extracted folder."
-  (let* ((jar-path-dir (file-name-directory jar-path)))
-    (unless (file-directory-p jar-path-dir) (make-directory jar-path-dir t))
-    (unless  (file-exists-p jar-path)
-      (message (concat "[plantuml] Downloading to " jar-path))
-      (url-copy-file url jar-path))))
-
 (use-package plantuml-mode
-  :after org
-  :preface
-  ;; install system dependencies
-  (ff/ensure-apt-package "graphviz" "dot")
-  (defvar plantuml-version "1.2026.2"
-    "Version number of plantuml binary")
-  (defvar plantuml-name (concat "plantuml-" plantuml-version ".jar")
-    "Name of plantuml executable")
-  (defvar plantuml-url
-    (format "https://github.com/plantuml/plantuml/releases/download/v%s/%s" plantuml-version plantuml-name)
-    "URL to download plantuml from github.")
-  (defvar plantuml-path (expand-file-name "plantuml" no-littering-var-directory)
-    "Directory where the plantuml jar file should be stored")
-  (defvar plantuml-expected-binary (expand-file-name plantuml-name plantuml-path)
-    "Path to java archive of plantuml.")
-  (ff/plantuml-download plantuml-url plantuml-expected-binary)
-  ;; Consider using (plantuml-download-jar) as alternative
   :mode
-  (("\\.puml" . plantuml-mode)
-   ("\\.iuml" . plantuml-mode)
-   ("\\.uml" . plantuml-mode))
+  (("\\.puml\\'" . plantuml-mode)
+   ("\\.iuml\\'" . plantuml-mode)
+   ("\\.uml\\'" . plantuml-mode))
   :config
-  ;; Sample jar configuration
-  (setq plantuml-jar-path plantuml-expected-binary
-        plantuml-jar-args (list "-charset" "UTF-8" "-DRELATIVE_INCLUDE=\".\"" "-Djava.awt.headless=true")
+  (ff/plantuml-install)
+  (setq plantuml-jar-path ff/plantuml-jar
+        plantuml-jar-args ff/plantuml-jar-args
         plantuml-default-exec-mode 'jar
         plantuml-indent-level 4)
   ;; remap preview to personal function; for some reason, bind does
   ;; not accept it
-  (define-key plantuml-mode-map [remap plantuml-preview] 'ff/plantum-preview)
-
-  ;; plantuml setup for org-babel
-  (customize-set-variable 'org-plantuml-jar-path plantuml-jar-path)
-  (customize-set-variable 'org-plantuml-args plantuml-jar-args)
+  (keymap-set plantuml-mode-map "<remap> <plantuml-preview>" #'ff/plantuml-preview)
   :bind
   (:map plantuml-mode-map
-        ("C-M-i" . plantuml-complete-symbol)
-        ("C-c C-e" . (lambda() (interactive) (ff/plantuml-create-svg (buffer-file-name))))))
+        ("C-c C-e" . ff/plantuml-create-svg)))
 
 ;; plantuml has no flymake backend, so this is the one place flycheck
 ;; is still used. Enable flycheck-mode locally for plantuml buffers.
 (use-package flycheck-plantuml
-  :after
-  (plantuml-mode flycheck)
+  :after plantuml-mode
+  :demand t
+  :config
+  (flycheck-plantuml-setup)
   :hook
   (plantuml-mode . flycheck-mode))
 
@@ -216,7 +208,11 @@ https://github.com/radian-software/straight.el/issues/240"
   :config
   ;; Let auctex open pdf files with pdf-tools
   (setq TeX-view-program-selection '((output-pdf "PDF Tools"))
-        TeX-source-correlate-start-server t))
+        TeX-source-correlate-start-server t)
+  ;; enable synctex
+  (setq LaTeX-command "latex -synctex=1")
+  ;; revert the PDF buffer after the TeX compilation has finished.
+  (add-hook 'TeX-after-compilation-finished-functions #'TeX-revert-document-buffer))
 
 (use-package reftex
   :straight (:type built-in)
@@ -229,49 +225,42 @@ https://github.com/radian-software/straight.el/issues/240"
   (setq reftex-external-file-finders
         '(("tex" . "kpsewhich -format=.tex %f")
           ("bib" . "kpsewhich -format=.bib %f")))
-
-  (setq LaTeX-command "latex -synctex=1") ;; enable synctex
   :hook
+  ;; Set index on document
   (reftex-mode . imenu-add-menubar-index)
   (LaTeX-mode . turn-on-reftex)
   (latex-mode . turn-on-reftex)
-  (LaTeX-mode . reftex-mode)
   (LaTeX-mode . LaTeX-math-mode)
-  (LaTeX-mode . TeX-PDF-mode)
-  ;; Set index on document
-  (with-eval-after-load . imenu-add-menubar-index))
+  (LaTeX-mode . TeX-PDF-mode))
 
 ;; emacs RefTeX
 ;; (setq reftex-ref-macro-prompt nil) ; skips picking the reference style
-(eval-after-load 'reftex-vars
-  '(progn
-     ;; (also some other reftex-related customizations)
-     (setq reftex-cite-format
-           '((?\C-m . "\\cite[]{%l}")
-             (?a . "\\citeauthor[]{%l}") ;; Franzelin
-             (?f . "\\footcite[][]{%l}") ;; \footnote{[FR05]}
-             (?t . "\\textcite[]{%l}")   ;; Franzelin [FR05] (without link)
-             (?o . "\\citet[]{%l}")      ;; Franzelin [FR05] (with link)
-             (?p . "\\parencite[]{%l}")  ;; [Franzelin, 2015] (without link)
-             (?o . "\\citep[]{%l}")      ;; [Franzelin, 2015] (with link)
-             (?n . "\\nocite{%l}")))))
+(with-eval-after-load 'reftex-vars
+  (setq reftex-cite-format
+        '((?\C-m . "\\cite[]{%l}")
+          (?a . "\\citeauthor[]{%l}") ;; Franzelin
+          (?f . "\\footcite[][]{%l}") ;; \footnote{[FR05]}
+          (?t . "\\textcite[]{%l}")   ;; Franzelin [FR05] (without link)
+          (?o . "\\citet[]{%l}")      ;; Franzelin [FR05] (with link)
+          (?p . "\\parencite[]{%l}")  ;; [Franzelin, 2015] (without link)
+          (?P . "\\citep[]{%l}")      ;; [Franzelin, 2015] (with link)
+          (?n . "\\nocite{%l}"))))
 
-(eval-after-load
-    "latex"
-  '(TeX-add-style-hook
-    "cleveref"
-    (lambda ()
-      (if (boundp 'reftex-ref-style-alist)
-          (add-to-list
-           'reftex-ref-style-alist
-           '("Cleveref" "cleveref"
-             (("\\cref" ?c) ("\\Cref" ?C) ("\\cpageref" ?d) ("\\Cpageref" ?D)))))
-      (reftex-ref-style-activate "Cleveref")
-      (TeX-add-symbols
-       '("cref" TeX-arg-ref)
-       '("Cref" TeX-arg-ref)
-       '("cpageref" TeX-arg-ref)
-       '("Cpageref" TeX-arg-ref)))))
+(with-eval-after-load 'latex
+  (TeX-add-style-hook
+   "cleveref"
+   (lambda ()
+     (if (boundp 'reftex-ref-style-alist)
+         (add-to-list
+          'reftex-ref-style-alist
+          '("Cleveref" "cleveref"
+            (("\\cref" ?c) ("\\Cref" ?C) ("\\cpageref" ?d) ("\\Cpageref" ?D)))))
+     (reftex-ref-style-activate "Cleveref")
+     (TeX-add-symbols
+      '("cref" TeX-arg-ref)
+      '("Cref" TeX-arg-ref)
+      '("cpageref" TeX-arg-ref)
+      '("Cpageref" TeX-arg-ref)))))
 
 ;; Do not ask to save before compile
 (setq compilation-ask-about-save nil)
@@ -281,24 +270,24 @@ https://github.com/radian-software/straight.el/issues/240"
 (setq compilation-scroll-output 'firsterror)
 
 ;; add make, scons and latexmk commands as tex build commands
-(add-hook 'LaTeX-mode-hook
-          (lambda ()
-            ;; define key for forward pdf search
-            (define-key LaTeX-mode-map (kbd "C-c C-s") 'pdf-sync-forward-search)
-            ;; Run C-Mouse 1 for inverse search in pdf buffer (pdf-view-mode)
-
-            (add-to-list 'TeX-command-list
-                         '("Make" "make" TeX-run-TeX nil t :help "Runs make") t)
-            (add-to-list 'TeX-command-list
-                         '("Scons" "scons" TeX-run-TeX nil t :help "Runs scons") t)
-            (add-to-list 'TeX-command-list
-                         '("latexmk" "latexmk -pdf" TeX-run-TeX nil t :help "Runs latexmk") t)))
+(with-eval-after-load 'latex
+  ;; define key for forward pdf search; C-Mouse 1 does the inverse
+  ;; search in pdf buffers (pdf-view-mode)
+  (keymap-set LaTeX-mode-map "C-c C-s" #'pdf-sync-forward-search)
+  (add-to-list 'TeX-command-list
+               '("Make" "make" TeX-run-TeX nil t :help "Runs make") t)
+  (add-to-list 'TeX-command-list
+               '("Scons" "scons" TeX-run-TeX nil t :help "Runs scons") t)
+  (add-to-list 'TeX-command-list
+               '("latexmk" "latexmk -pdf" TeX-run-TeX nil t :help "Runs latexmk") t))
 
 ;; -------------------------------------------------------------------
 ;; Org-ref: Citations, cross-references, glossaries and acronyms
 ;; -------------------------------------------------------------------
 (use-package org-ref
   :after org
+  ;; loading org-ref is slow; load it when Emacs is idle
+  :defer 2
   :config
   (require 'org-ref-glossary)
   (defun ff/org-ref-glossary-dispatch (backend)
@@ -310,13 +299,14 @@ https://github.com/radian-software/straight.el/issues/240"
       (condition-case nil
           (org-ref-acrossproc backend)
         (wrong-type-argument nil))))
-  (add-hook 'org-export-before-parsing-hook 'ff/org-ref-glossary-dispatch))
+  (add-hook 'org-export-before-parsing-functions #'ff/org-ref-glossary-dispatch))
 
 ;; -------------------------------------------------------------------
 ;; PDF-tools: Mainly used to display PDFs and to inverse and forward
 ;; jumps for Latex documents
 ;; -------------------------------------------------------------------
 (defun ff/org-roam-capture-pdf-note ()
+  "Capture a literature note for the page of the PDF in the current buffer."
   (interactive)
   ;; make sure that citar-org-roam-mode is enabled
   (citar-org-roam-mode)
@@ -350,6 +340,7 @@ https://github.com/radian-software/straight.el/issues/240"
           (ff/citar-capture-org-roam-literature-note-for-entry citekey file-name-pdf page))))))
 
 (defun ff/org-roam-open-pdf-note ()
+  "Open the literature note of the PDF in the current buffer."
   (interactive)
   ;; make sure that citar-org-roam-mode is enabled
   (citar-org-roam-mode)
@@ -365,15 +356,9 @@ https://github.com/radian-software/straight.el/issues/240"
   :custom
   (pdf-view-display-size 'fit-width)
   :init
-  (pdf-tools-install t)  ; Standard activation command
+  ;; Load and activate pdf-tools on the first PDF file
+  (pdf-loader-install t)
   :config
-  ;; With a recent auctex installation, you might want to put the
-  ;; following somewhere in your dotemacs, which will revert the
-  ;; PDF-buffer after the TeX compilation has finished.
-  ;; https://github.com/politza/pdf-tools
-  (add-hook 'TeX-after-compilation-finished-functions #'TeX-revert-document-buffer)
-  ;; set pdf-view-mode as default for pdf files
-  (add-to-list 'auto-mode-alist '("\\.pdf\\'" . pdf-view-mode))
   (add-hook 'pdf-view-mode-hook #'pdf-isearch-minor-mode)
   (add-hook 'pdf-view-mode-hook #'pdf-sync-minor-mode)
   :bind
@@ -396,7 +381,7 @@ https://github.com/radian-software/straight.el/issues/240"
 ;; plantuml alternative
 (use-package d2-mode
   :mode
-  ("\\.d2$" . d2-mode)
+  ("\\.d2\\'" . d2-mode)
   :config
   (setq d2-flags (list "--layout" "elk" "--theme" "200"))
   (define-advice d2-compile

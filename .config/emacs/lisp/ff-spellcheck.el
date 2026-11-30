@@ -51,7 +51,9 @@ detected language changes."
   "Enable native flymake prose checkers (proselint and codespell).
 
 Only registers the English-only checkers when the buffer language is
-English; see `ff/prose-flymake-english-p'."
+English; see `ff/prose-flymake-english-p'.  Prose is checked less
+eagerly than code, which keeps grammar checks out of the typing path."
+  (setq-local flymake-no-changes-timeout 3)
   (ff/sync-prose-flymake)
   (flymake-mode 1))
 
@@ -63,8 +65,8 @@ English; see `ff/prose-flymake-english-p'."
 ;; On the fly spell check
 ;; ----------------------
 (use-package jinx
-  :ensure-system-package aspell
   :preface
+  (ff/ensure-apt-package "aspell" "aspell")
   (ff/ensure-apt-package "enchant-2" "enchant-2")
   (ff/ensure-apt-package "libenchant-2-dev" "/usr/include/enchant-2/enchant.h")
   (ff/ensure-apt-package "aspell-en" "/usr/lib/aspell/en_US.multi")
@@ -81,6 +83,9 @@ English; see `ff/prose-flymake-english-p'."
 
 (defvar ff/language-switched-hook nil
   "Hook run after `jinx-languages' changes and downstream dictionaries sync.")
+
+(defvar-local ff/jinx-language-guessed nil
+  "Non-nil when the language of the buffer has been detected.")
 
 (with-eval-after-load 'jinx
   (defun ff/switch-dictionary (&optional _langs _global)
@@ -149,10 +154,9 @@ mislead detection."
                 (ff/switch-dictionary)))
           (error (message "[jinx-guess] %s" (error-message-string err)))))))
 
+;; org, markdown, LaTeX and message buffers derive from `text-mode'.
+  ;; `message-setup-hook' runs again once the reply body is inserted.
   (dolist (hook '(text-mode-hook
-                  org-mode-hook
-                  markdown-mode-hook
-                  latex-mode-hook
                   message-setup-hook))
     (add-hook hook #'ff/jinx-guess-buffer-language))
   :bind
@@ -163,8 +167,22 @@ mislead detection."
 ;; Static spell check with languagetool
 ;; --------------------------------------------------------
 
-;; this is required for several, non-officially supported binaries
-(require 'url)
+;; LanguageTool is downloaded on first use, see `ff/flymake-languagetool-load'.
+(ff/ensure-apt-package "unzip" "unzip")
+
+(defvar ff/langtool-version "6.6"
+  "Version of LanguageTool.")
+(defvar ff/langtool-name (format "LanguageTool-%s" ff/langtool-version)
+  "Name of the LanguageTool archive (without extension).")
+(defvar ff/langtool-url (format "https://languagetool.org/download/%s.zip" ff/langtool-name)
+  "Download URL of LanguageTool.")
+(defvar ff/langtool-extract-to (expand-file-name "language-tool" no-littering-var-directory)
+  "Directory where LanguageTool is extracted to.")
+(defvar ff/langtool-server
+  (expand-file-name "languagetool-server.jar"
+                    (expand-file-name ff/langtool-name ff/langtool-extract-to))
+  "Path to the LanguageTool server jar.")
+
 (defun ff/download-and-extract-zip-archive (url name extract-to expected-binary-file package-name)
   "Download and install zip archives.
 
@@ -173,43 +191,47 @@ NAME: file name (without extension)
 EXTRACT-TO: path where archive should be extracted
 EXPECTED-BINARY-FILE: expected binary file in the extracted folder
 PACKAGE-NAME: log message context"
-  (let* ((temporary-file (concat temporary-file-directory name ".zip")))
+  (let ((temporary-file (expand-file-name (concat name ".zip") temporary-file-directory)))
     (unless (file-directory-p extract-to) (make-directory extract-to t))
-    (unless  (file-exists-p expected-binary-file)
+    (unless (file-exists-p expected-binary-file)
       (unless (file-exists-p temporary-file)
-        (message (concat "[" package-name "] Downloading " name " to " temporary-file))
+        (message "[%s] Downloading %s to %s" package-name name temporary-file)
         (url-copy-file url temporary-file))
-      (message (concat "[" package-name "] Decompress " name " to " extract-to))
-      (call-process-shell-command (concat "unzip " temporary-file " -d " extract-to) nil 0))))
+      (message "[%s] Decompress %s to %s" package-name name extract-to)
+      (unless (zerop (call-process "unzip" nil nil nil "-q" "-o" temporary-file "-d" extract-to))
+        (error "[%s] Failed to extract %s" package-name temporary-file)))))
+
+(defun ff/langtool-install ()
+  "Download LanguageTool unless it is already installed."
+  (interactive)
+  (ff/download-and-extract-zip-archive ff/langtool-url
+                                       ff/langtool-name
+                                       ff/langtool-extract-to
+                                       ff/langtool-server
+                                       "langtool"))
+
+(defun ff/flymake-languagetool-load ()
+  "Install LanguageTool if needed and enable it in the current buffer."
+  (interactive)
+  (ff/langtool-install)
+  (flymake-languagetool-maybe-load))
+
+(defun ff/flymake-languagetool-unload ()
+  "Disable LanguageTool in the current buffer."
+  (interactive)
+  (remove-hook 'flymake-diagnostic-functions #'flymake-languagetool--checker t))
 
 (use-package flymake-languagetool
-  :preface
-  ;; ensure system packages
-  (ff/ensure-apt-package "unzip" "unzip")
-  ;; Create directory for languagetool binaries
-  (defvar langtool-version "6.6" "Version of language tool")
-  (defvar langtool-name (format "LanguageTool-%s" langtool-version))
-  (defvar langtool-url (format "https://languagetool.org/download/%s.zip" langtool-name))
-  (defvar langtool-extract-to (expand-file-name "language-tool" no-littering-var-directory))
-  (defvar langtool-path (expand-file-name langtool-name langtool-extract-to))
-  (defvar langtool-server (expand-file-name "languagetool-server.jar" langtool-path))
-  (ff/download-and-extract-zip-archive langtool-url
-                                       langtool-name
-                                       langtool-extract-to
-                                       langtool-server
-                                       "langtool")
   :init
   ;; Local server started automatically from the downloaded jar.
-  (setq flymake-languagetool-server-jar langtool-server)
+  (setq flymake-languagetool-server-jar ff/langtool-server)
   ;; Spelling is handled by jinx; keep LanguageTool to grammar/style only.
   (setq flymake-languagetool-check-spelling nil)
   (setq flymake-languagetool-language "en-US")
-  ;; Keep grammar checks out of the hot typing path: only check when idle.
-  (setq flymake-no-changes-timeout 3)
   :bind
   (:map global-map
-        ("C-x 4 l" . flymake-languagetool-maybe-load)
-        ("C-x 4 k" . (lambda() (interactive) (remove-hook 'flymake-diagnostic-functions #'flymake-languagetool--checker)))
+        ("C-x 4 L" . ff/flymake-languagetool-load)
+        ("C-x 4 k" . ff/flymake-languagetool-unload)
         ("C-x 4 c" . flymake-languagetool-correct)
         ("C-x 4 p" . flymake-languagetool-correct-at-point)
         ("C-x 4 b" . flymake-show-buffer-diagnostics)))

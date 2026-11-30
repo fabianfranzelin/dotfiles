@@ -31,14 +31,11 @@ POSTFIX postfix string to append to vterm buffer name"
       (format "%s*" prefix))))
 
 (defun ff/start-vterm-in-dir (dir)
-  "Start a new vterm in given directory.
-
-DIR: Path to the root directory of the current project."
-  (interactive)
+  "Start a new vterm in directory DIR."
+  (interactive "DDirectory: ")
   (ff/make-windows-visible-with-prefix (ff/vterm-buffer-name-prefix))
-  (with-current-buffer (vterm (ff/vterm-buffer-name))
-    (vterm-send-string (concat "cd " dir))
-    (vterm-send-return)))
+  (let ((default-directory (file-name-as-directory (expand-file-name dir))))
+    (vterm (ff/vterm-buffer-name))))
 
 (defun ff/start-vterm ()
   "Start Vterm terminal emulator."
@@ -85,7 +82,7 @@ MISC is the value returned by `ff/save-shell-buffer'."
            (message "No running vterm sessions.")))))
 
 (defun ff/hide-all-vterm-windows ()
-  "Show all vterm buffers."
+  "Hide all vterm buffers."
   (interactive)
   (let* ((buffer-names (ff/load-buffers "*vterm"))
          (visible-buffers (ff/load-visible-buffers buffer-names)))
@@ -96,7 +93,8 @@ MISC is the value returned by `ff/save-shell-buffer'."
 (defun ff/read-last-command-from-shell-history ()
   "Read the last command that is listed in the shell's history file."
   (let* ((file-content (with-temp-buffer
-                         (insert-file-contents (cdr (assoc "HISTFILE" (exec-path-from-shell-getenvs '("HISTFILE")))))
+                         (insert-file-contents (or (getenv "HISTFILE")
+                                                   (expand-file-name "~/.zsh_history")))
                          (buffer-string)))
          (lines (split-string file-content "\n"))
          (second-last-line (car (last lines 2))))
@@ -114,7 +112,7 @@ https://github.com/akermu/emacs-libvterm/issues/518"
                  (string-match "init" last-shell-command)
                  (string-match ".*configure -i.*" last-shell-command)
                  (string-match ".*configure --install.*" last-shell-command))
-             (let* ((pwd-store-entry (format "passwords/sudo@%s" system-name))
+             (let* ((pwd-store-entry (format "passwords/sudo@%s" (system-name)))
                     (pwd (password-store-get pwd-store-entry)))
                (if pwd
                    (progn
@@ -127,11 +125,17 @@ https://github.com/akermu/emacs-libvterm/issues/518"
       (vterm-send-C-j)
       (clear-this-command-keys))))
 
+(defun ff/vterm-toggle-alignment ()
+  "Toggle the alignment of the vterm windows between vertical and horizontal."
+  (interactive)
+  (ff/start-vterm)
+  (ff/toggle-shell-vertical-alignment)
+  (ff/start-vterm))
+
 (use-package vterm
   :preface
   ;; ensure system packages
   (ff/ensure-apt-package "cmake" "cmake")
-  (ff/ensure-python-package "cmake")
   (ff/ensure-apt-package "libtool-bin" "libtool")
   (ff/ensure-apt-package "zsh" "zsh")
   :custom
@@ -168,11 +172,7 @@ https://github.com/akermu/emacs-libvterm/issues/518"
         ("C-M-p" . ff/vterm-send-password)
         ("C-c C-t" . vterm-copy-mode)
         ("M-y" . vterm-yank-pop)
-        ("C-c t" . (lambda()
-                     (interactive)
-                     (ff/start-vterm)
-                     (ff/toggle-shell-vertical-alignment)
-                     (ff/start-vterm)))))
+        ("C-c t" . ff/vterm-toggle-alignment)))
 
 (use-package vterm-editor
   :after vterm

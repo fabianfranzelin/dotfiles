@@ -28,10 +28,10 @@
   (eglot-events-buffer-config '(:size 10 :format short))
   (eglot-autoshutdown t)
   (eglot-sync-connect nil)
-  (eglot-max-file-watches 5000)
+  ;; no limit on the number of watched files
+  (eglot-max-file-watches nil)
   :config
-  (setq read-process-output-max (* 1024 1024)
-        eglot-max-file-watches nil)
+  (setq read-process-output-max (* 1024 1024))
   :bind
   (:map global-map
         ("C-c l w s" . eglot)
@@ -50,23 +50,21 @@
 (with-eval-after-load 'eglot
 
   (defun ff/find-all-parent-dirs-with-file (directory file-name)
-    "List all parent directories that contain the given `file-name'.
+    "List DIRECTORY and its parents that contain FILE-NAME.
 
-The output contains the directories in descending order, starting
-with the one closes to the current folder.
-
-DIRECTORY: directory where to start the search.
-FILE-NAME: file name that marks the directory to be collected.
-"
-    (append
-     ;; add current folder if it contains the right file
-     (when (file-exists-p (file-name-concat directory file-name))
-       `(,directory))
-     ;; there are more parent folders to be explored; stop at
-     ;; the root folder of the repository
-     (unless (f-directory-p (file-name-concat directory ".git"))
-       (let ((parent (file-name-directory (directory-file-name directory))))
-         (ff/find-all-parent-dirs-with-file parent file-name)))))
+The directories are ordered from DIRECTORY upwards.  The search stops
+at the root of the repository (a directory containing .git) or at the
+root of the file system."
+    (let ((dir (file-name-as-directory (expand-file-name directory)))
+          result)
+      (while dir
+        (when (file-exists-p (expand-file-name file-name dir))
+          (push dir result))
+        (let ((parent (file-name-directory (directory-file-name dir))))
+          (setq dir (unless (or (file-exists-p (expand-file-name ".git" dir))
+                                (equal parent dir))
+                      parent))))
+      (nreverse result)))
 
   (defun ff/eglot-find-local-project ()
     "Create a local project on-the-fly for specific modes.
@@ -84,7 +82,7 @@ the need to update my project hierarchy."
 
              ;; I always want to start esbonio at the same level
              ;; directory the conf.py file is located.
-             (when-let* ((roots (ff/find-all-parent-dirs-with-file (buffer-file-name) "conf.py"))
+             (when-let* ((roots (ff/find-all-parent-dirs-with-file default-directory "conf.py"))
                          (root (car roots)))
                (list 'vc nil root)))
             ;; in all other cases, let the original function handle
@@ -177,26 +175,29 @@ the need to update my project hierarchy."
 ;; Debugger
 ;; -------------------------------------------------------------------
 (use-package realgud
-  :after org
+  :defer t
   :custom
   (realgud:pdb-command-name "python3 -m ipdb")
   (realgud-safe-mode nil))
 
 (use-package dape
+  ;; load shortly after startup so that the breakpoint bindings in the
+  ;; fringe are available
+  :defer 3
   :hook
-  ;; Save breakpoints on quit
-  (kill-emacs . dape-breakpoint-save)
-  ;; Load breakpoints on startup
-  (after-init . dape-breakpoint-load)
   ;; Save buffers on startup, useful for interpreted languages
   (dape-start . (lambda () (save-some-buffers t t)))
   ;; Pulse source line (performance hit)
   (dape-display-source . pulse-momentary-highlight-one-line)
   :custom
-  ;; Turn on global bindings for setting breakpoints with mouse
-  (dape-breakpoint-global-mode +1)
   ;; Info buffers to the right
-  (dape-buffer-window-arrangement 'right))
+  (dape-buffer-window-arrangement 'right)
+  :config
+  ;; Turn on global bindings for setting breakpoints with mouse
+  (dape-breakpoint-global-mode 1)
+  ;; Load breakpoints now and save them on quit
+  (dape-breakpoint-load)
+  (add-hook 'kill-emacs-hook #'dape-breakpoint-save))
 
 ;; -------------------------------------------------------------------
 ;; Aphelia: auto-format different source code files extremely
@@ -235,13 +236,13 @@ Uses theme background in GUI, near-black in terminal.")
   (lisp-mode . rainbow-delimiters-mode))
 
 ;; define shortcut that launches ielm
-(define-key emacs-lisp-mode-map
-            (kbd "C-c C-p")
-            #'(lambda ()
-                (interactive)
-                (split-window)
-                (other-window 1)
-                (ielm)))
+(defun ff/ielm-other-window ()
+  "Start `ielm' in a new window below the current one."
+  (interactive)
+  (select-window (split-window))
+  (ielm))
+
+(keymap-set emacs-lisp-mode-map "C-c C-p" #'ff/ielm-other-window)
 
 ;; -------------------------------------------------------------------
 ;; C/C++
@@ -257,6 +258,7 @@ Uses theme background in GUI, near-black in terminal.")
 ;; CRAN R
 ;; -------------------------------------------------------------------
 (use-package ess
+  :defer t
   :custom
   (ess-use-eldoc nil)
   ;; ESS will not print the evaluated commands, also speeds up the
@@ -284,7 +286,7 @@ Uses theme background in GUI, near-black in terminal.")
 ;; Make sure that my preferred linter is installed
 (ff/ensure-apt-package "shellcheck" "shellcheck")
 (ff/ensure-npm-package "bash-language-server" "bash-language-server")
-(ff/ensure-python-package "beautysh")
+(ff/ensure-python-package "beautysh" nil "beautysh")
 
 ;; make shell script executable
 (add-hook 'after-save-hook
@@ -301,8 +303,7 @@ Uses theme background in GUI, near-black in terminal.")
   (setf (alist-get 'bash-ts-mode apheleia-mode-alist) 'beautysh))
 
 ;; envrc files
-(add-to-list 'auto-mode-alist '("\\.envrc\\'" . envrc-file-mode))
-(add-to-list 'auto-mode-alist '("\\.envrc\\.\\'" . envrc-file-mode))
+(add-to-list 'auto-mode-alist '("\\.envrc\\(\\..*\\)?\\'" . envrc-file-mode))
 
 ;; -------------------------------------------------------------------
 ;; YAML
@@ -371,7 +372,7 @@ Uses theme background in GUI, near-black in terminal.")
 (ff/ensure-npm-package "dockerfile-language-server-nodejs" "docker-langserver")
 
 (use-package docker
-  :after ff-setup-vterm
+  :defer t
   :custom
   (docker-container-shell-file-name "/bin/bash")
   (docker-run-default-args '("-i"
@@ -381,21 +382,21 @@ Uses theme background in GUI, near-black in terminal.")
                              "--shm-size=16g"
                              "--entrypoint /bin/bash"))
   :config
-  (defun ff/docker-container-vterm-selection (prefix)
-    "Run `docker-container-vterm' on the containers selection."
-    (interactive "P")
+  (defun ff/docker-container-vterm-selection ()
+    "Run `ff/docker-container-vterm' on the selected containers."
+    (interactive)
     (docker-utils-ensure-items)
-    (--each (docker-utils-get-marked-items-ids)
-      (ff/docker-container-vterm it)))
+    (dolist (container (docker-utils-get-marked-items-ids))
+      (ff/docker-container-vterm container)))
 
   (defun ff/docker-container-vterm (container)
     "Open `vterm' in CONTAINER."
-    (interactive "P")
+    (interactive "sContainer: ")
     (ff/make-windows-visible-with-prefix (ff/vterm-buffer-name-prefix))
     (let* ((command (concat "docker exec -it -e "
                             "\"DEBIAN_FRONTEND=noninteractive\" "
                             "-e \"DISPLAY=$DISPLAY\" "
-                            container " "
+                            (shell-quote-argument container) " "
                             "\"/bin/bash\"")))
       (with-current-buffer (vterm (ff/vterm-buffer-name))
         (vterm-send-string command)
@@ -428,10 +429,6 @@ Uses theme background in GUI, near-black in terminal.")
   (flymake-eslint-project-root nil)
   (flymake-eslint-defer-binary-check t))
 
-;; plain javascript has no eglot hook, so make sure flymake is on there
-;; too (prog-mode-hook already covers it, but js-ts derives from it).
-(add-hook 'js-ts-mode-hook #'flymake-mode)
-
 (with-eval-after-load 'project
   (add-to-list 'project-vc-extra-root-markers "package.json"))
 
@@ -449,7 +446,7 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 (use-package groovy-mode
   :mode
-  (("\\.groovy$" . groovy-mode)))
+  (("\\.groovy\\'" . groovy-mode)))
 
 ;; -------------------------------------------------------------------
 ;; Java mode
@@ -465,7 +462,7 @@ Uses theme background in GUI, near-black in terminal.")
 (ff/ensure-npm-package "jsonlint" "jsonlint")
 (ff/ensure-npm-package "prettier-json" "prettier-json")
 
-(add-to-list 'auto-mode-alist '("\\.inst$" . json-ts-mode))
+(add-to-list 'auto-mode-alist '("\\.inst\\'" . json-ts-mode))
 
 ;; configure auto format
 (with-eval-after-load 'apheleia
@@ -482,7 +479,7 @@ Uses theme background in GUI, near-black in terminal.")
   :preface
   (ff/ensure-python-package "robotframework-robocop" "6.11.0" "robocop")
   :mode
-  ("\\.robot" . robot-mode))
+  ("\\.robot\\'" . robot-mode))
 
 (defcustom ff/robotidy-config nil
   "Path to robotidy configuration file."
@@ -513,7 +510,7 @@ Uses theme background in GUI, near-black in terminal.")
 ;; treesit-enabled-modes handles css-mode/html-mode/mhtml-mode remapping
 
 (with-eval-after-load 'mhtml-ts-mode
-  (define-key mhtml-ts-mode-map (kbd "M-o") nil))
+  (keymap-set mhtml-ts-mode-map "M-o" nil))
 
 ;; -------------------------------------------------------------------
 ;; SQLite
@@ -555,7 +552,7 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 (use-package jinja2-mode
   :mode
-  ("\\.tpl$" . jinja2-mode)
+  ("\\.tpl\\'" . jinja2-mode)
   :bind
   (:map jinja2-mode-map
         ("M-o" . nil)))
@@ -563,6 +560,7 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 ;; Use Emacs web server for providing static files
 (use-package simple-httpd
+  :commands (httpd-start httpd-stop httpd-serve-directory)
   :custom
   (httpd-host 'local))
 

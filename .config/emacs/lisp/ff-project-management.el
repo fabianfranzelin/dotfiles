@@ -55,7 +55,7 @@ OUTPUT-BUFFER: buffer to run the command in"
            :command-line "make"
            :working-dir build-dir))
    ;; cmake from current directory
-   (when-let* ((cmake-lists-file (expand-file-name "CMakeLists.txt" default-directory)))
+   (when (file-exists-p (expand-file-name "CMakeLists.txt" default-directory))
      (list :command-name "build:cmake"
            :command-line "mkdir -p build && cd build && cmake .."
            :working-dir default-directory))))
@@ -69,7 +69,6 @@ OUTPUT-BUFFER: buffer to run the command in"
 ;; -------------------------------------------------------------------
 (defun ff/project-root ()
   "Provide path to project root directory."
-  (interactive "P")
   (expand-file-name (project-root (project-current t))))
 
 (defun ff/tab-bar--names (&optional tabs frame)
@@ -85,26 +84,25 @@ FRAME: frame"
 DIR: root directory of project"
   (file-name-nondirectory (directory-file-name (file-name-directory dir))))
 
-(defun ff/project-project-tab ()
-  "Switch to a workspace with the project name."
-  (interactive)
-  (let* ((project-dir (project-prompt-project-dir))
-         (project-name (ff/project-name project-dir)))
+(defun ff/project--switch-to-tab (project-dir)
+  "Switch to the tab named after PROJECT-DIR, creating it if needed."
+  (let ((project-name (ff/project-name project-dir)))
     (unless (member project-name (ff/tab-bar--names))
       (tab-bar-new-tab)
       (tab-rename project-name))
     (tab-bar-switch-to-tab project-name)))
 
+(defun ff/project-project-tab ()
+  "Switch to a workspace with the project name."
+  (interactive)
+  (ff/project--switch-to-tab (project-prompt-project-dir)))
+
 (defun ff/project-switch-project (&optional project)
   "Switch to a workspace with the project name.
 PROJECT: path to project"
   (interactive)
-  (let* ((project-dir (or project (project-prompt-project-dir)))
-         (project-name (ff/project-name project-dir)))
-    (unless (member project-name (ff/tab-bar--names))
-      (tab-bar-new-tab)
-      (tab-rename project-name))
-    (tab-bar-switch-to-tab project-name)
+  (let ((project-dir (or project (project-prompt-project-dir))))
+    (ff/project--switch-to-tab project-dir)
     (project-switch-project project-dir)))
 
 (defun ff/project-magit ()
@@ -113,9 +111,7 @@ PROJECT: path to project"
   (magit-status (locate-dominating-file (project-root (project-current t)) ".git")))
 
 (defun ff/project-vterm ()
-  "Start a new vterm in project root.
-
-PROJECT-ROOT: Path to the root directory of the current project."
+  "Start a new vterm in the root directory of the current project."
   (interactive)
   (ff/start-vterm-in-dir (project-root (project-current t))))
 

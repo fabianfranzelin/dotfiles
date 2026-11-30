@@ -5,24 +5,20 @@
 
 ;;; Code:
 
-;; Python mode setup
-(require 'python)
-
 ;; install system dependencies
 (require 'ff-ensure-system-packages)
 
+;; Debuggers like ipdb (`realgud:pdb-command-name') must be installed
+;; in the python environment of the project.
 (ff/ensure-python-package "ipython" nil "ipython")
-(ff/ensure-python-package "pdb")
-(ff/ensure-python-package "ipdb")
 (ff/ensure-python-package "ruff" nil "ruff")
 (ff/ensure-python-package "basedpyright" nil "basedpyright-langserver")
 (ff/ensure-python-package "mypy" nil "mypy")
 (ff/ensure-python-package "pylint" nil "pylint")
 ;; python-lsp-server (pylsp) is the primary LSP server. It aggregates
 ;; mypy, pylint and ruff diagnostics behind a single eglot connection.
-(ff/ensure-python-package "python-lsp-server" nil "pylsp")
-(ff/ensure-python-package "pylsp-mypy")
-(ff/ensure-python-package "python-lsp-ruff")
+(ff/ensure-python-package "python-lsp-server" nil "pylsp"
+                          '("pylsp-mypy" "python-lsp-ruff"))
 
 ;; eglot hook
 (add-hook 'python-ts-mode-hook #'eglot-ensure)
@@ -34,9 +30,6 @@
 ;; use ipython as default interpreter
 (setq python-shell-interpreter "ipython3"
       python-shell-interpreter-args "--simple-prompt -i")
-
-;; delete output buffer on buffer execution
-(setq py-shell-switch-buffers-on-execute nil)
 
 ;; configure lsp server alternatives.
 ;; pylsp is the primary server so that eglot surfaces mypy, pylint and
@@ -94,6 +87,8 @@
 
 ;; magit like interface to pytest
 (use-package python-pytest
+  ;; the bindings live in `python-base-mode-map'
+  :after python
   :preface
   (ff/ensure-python-package "pytest" nil "pytest")
   :config

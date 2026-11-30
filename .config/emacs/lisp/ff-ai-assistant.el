@@ -5,9 +5,16 @@
 
 ;;; Code:
 
+;; Indentation offsets reported to copilot; the default for emacs-lisp
+;; depends on the length of the function name and cannot be set in
+;; general.
+(defvar ff/lisp-indent-offset 2)
+(defvar ff/markdown-indent-offset 2)
+(defvar ff/rst-indent-offset 2)
+(defvar ff/bazel-indent-offset 4)
+
 (use-package copilot
-  :if (or (string= (system-name) "FEWI-C-0007J")
-          (string= (system-name) "pauline"))
+  :if (or (ff/work-machine-p) (ff/home-machine-p))
   :straight (:host github :repo "copilot-emacs/copilot.el" :files ("dist" "*.el"))
   :hook
   (python-ts-mode . copilot-mode)
@@ -20,30 +27,20 @@
   :custom
   (copilot-max-char 100000000)
   :config
-  ;; fix indentation offset for emacs-lisp; the default depends on the
-  ;; the length of the function name and cannot be set in general. I
-  ;; only make it here explicit for copilot.
-  (setq ff/lisp-indent-offset 2)
   (setf (alist-get 'emacs-lisp-mode copilot-indentation-alist) '(ff/lisp-indent-offset))
   (setf (alist-get 'lisp-mode copilot-indentation-alist) '(ff/lisp-indent-offset))
-
-  (setq ff/markdown-indent-offset 2)
   (setf (alist-get 'markdown-ts-mode copilot-indentation-alist) '(ff/markdown-indent-offset))
-
-  (setq ff/rst-indent-offset 2)
   (setf (alist-get 'rst-mode copilot-indentation-alist) '(ff/rst-indent-offset))
-
-  (setq ff/bazel-indent-offset 4)
   (setf (alist-get 'bazel-mode copilot-indentation-alist) '(ff/bazel-indent-offset))
 
   :bind (:map copilot-completion-map
               ("C-e" . copilot-accept-completion)))
 
 (use-package agent-shell
-  :ensure-system-package
+  :preface
   ;; Add agent installation configs here
-  ((opencode . "npm i -g opencode-ai"))
-  ((copilot . "npm install -g @github/copilot"))
+  (ff/ensure-npm-package "opencode-ai" "opencode")
+  (ff/ensure-npm-package "@github/copilot" "copilot")
   :custom
   (agent-shell-preferred-agent-config 'opencode)
   (agent-shell-opencode-acp-command '("opencode2" "acp"))
@@ -52,7 +49,7 @@
   :config
   (setopt agent-shell-show-cost-indicator t)
   (setopt agent-shell-opencode-default-config-options
-          `(("model" . ,(if (string= (system-name) "FEWI-C-0007J")
+          `(("model" . ,(if (ff/work-machine-p)
                             "github-copilot/claude-opus-5.5"
                           "github-copilot/gpt-5-mini"))
             ("effort" . "high")
