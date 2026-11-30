@@ -9,12 +9,16 @@
 ;; Linting prose with proselint and codespell
 ;; --------------------------------------------
 ;; Prose linting is provided by native flymake backends (proselint and
-;; codespell via flymake-collection)
+;; codespell via flymake-collection).  The proselint backend of
+;; flymake-collection does not support proselint >= 0.16, hence the
+;; own backend `ff/flymake-proselint'.
 (ff/ensure-python-package "proselint" nil "proselint")
 (ff/ensure-python-package "codespell" nil "codespell")
 
 (use-package flymake-collection
-  :commands (flymake-collection-proselint flymake-collection-codespell))
+  :commands (flymake-collection-codespell))
+
+(autoload 'ff/flymake-proselint "ff-flymake-proselint")
 
 (defun ff/prose-flymake-english-p ()
   "Return non-nil when the current buffer's spell language is English.
@@ -40,9 +44,9 @@ detected language changes."
   (when (derived-mode-p 'text-mode 'org-mode 'markdown-ts-mode 'rst-mode)
     (if (ff/prose-flymake-english-p)
         (progn
-          (add-hook 'flymake-diagnostic-functions #'flymake-collection-proselint nil t)
+          (add-hook 'flymake-diagnostic-functions #'ff/flymake-proselint nil t)
           (add-hook 'flymake-diagnostic-functions #'flymake-collection-codespell nil t))
-      (remove-hook 'flymake-diagnostic-functions #'flymake-collection-proselint t)
+      (remove-hook 'flymake-diagnostic-functions #'ff/flymake-proselint t)
       (remove-hook 'flymake-diagnostic-functions #'flymake-collection-codespell t))
     (when (bound-and-true-p flymake-mode)
       (flymake-start))))
