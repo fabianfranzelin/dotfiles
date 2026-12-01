@@ -58,7 +58,7 @@ command = /bin/zsh
 cursor-style = block
 cursor-style-blink = false
 cursor-color = #c792ea
-shell-integration-features = no-cursor
+shell-integration-features = no-cursor,ssh-terminfo,ssh-env
 
 # No need for confirmation when closing the terminal
 confirm-close-surface = false

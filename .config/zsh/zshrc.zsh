@@ -20,6 +20,11 @@ if [[ "$TERM" == "dumb" && "${INSIDE_EMACS}" != "vterm" ]]; then
   return
 fi
 
+# Fall back if this host has no terminfo for $TERM (e.g. xterm-ghostty over ssh)
+if (( $+commands[infocmp] )) && ! infocmp "$TERM" &>/dev/null; then
+  export TERM=xterm-256color
+fi
+
 #------------------------------------------------------------------------------#
 # set as a default for configurations
 export XDG_CONFIG_HOME="$HOME/.config"
