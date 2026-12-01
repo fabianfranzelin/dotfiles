@@ -215,6 +215,7 @@ flycheck_*
 ### SSH ###
 /.ssh/*
 !.ssh/config
+!.ssh/config.d/
 
 ### GNUPG ###
 /.gnupg/*
