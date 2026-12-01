@@ -106,8 +106,7 @@ it is treated as a large screen."
 ;; enable recentf-mode but ignore files that where opened with docker
 ;; tramp and ssh
 (recentf-mode t)
-(add-to-list 'recentf-exclude "^/ssh:.*")
-(add-to-list 'recentf-exclude "^/docker:.*")
+(add-to-list 'recentf-exclude "^/\\(ssh\\|scp\\|rsync\\|docker\\):")
 ;; make sure that recentf is not littering emacs user home
 (add-to-list 'recentf-exclude no-littering-var-directory)
 (add-to-list 'recentf-exclude no-littering-etc-directory)
@@ -482,8 +481,11 @@ Runs the shell asynchronously unless SYNC is non-nil."
   :defer t
   :custom
   (tramp-terminal-type "dumb")
-  (tramp-default-method "ssh")
-  (tramp-use-ssh-controlmaster-options nil)
+  ;; "ssh" is inline-only (base64 through the shell); "rsync" hands
+  ;; files above `tramp-copy-size-limit' to the rsync binary
+  (tramp-default-method "rsync")
+  ;; connection sharing is configured in ~/.ssh/config
+  (tramp-use-connection-share nil)
   (tramp-verbose 3)
   (tramp-auto-save-directory (expand-file-name "tramp/backups" no-littering-var-directory))
   (tramp-persistency-file-name (expand-file-name "tramp/persistency_data" no-littering-var-directory))
@@ -497,6 +499,15 @@ Runs the shell asynchronously unless SYNC is non-nil."
   (put 'temporary-file-directory 'standard-value '("/tmp"))
   ;; Use remote PATH on tramp
   (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
+  ;; run async remote processes (magit, eglot, compile) without the
+  ;; Tramp shell layer
+  (connection-local-set-profile-variables
+   'ff/tramp-direct-async-process
+   '((tramp-direct-async-process . t)))
+  (dolist (method '("rsync" "scp" "ssh"))
+    (connection-local-set-profiles
+     `(:application tramp :protocol ,method)
+     'ff/tramp-direct-async-process))
   (make-directory tramp-auto-save-directory t))
 
 ;; docker-tramp is part of Emacs 29 core
