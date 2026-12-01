@@ -125,6 +125,16 @@ https://github.com/akermu/emacs-libvterm/issues/518"
       (vterm-send-C-j)
       (clear-this-command-keys))))
 
+(defun ff/vterm-update-pwd (path)
+  "Set `default-directory' to PATH reported by the shell.
+In remote vterm buffers PATH is local to the remote host, so the
+Tramp prefix of the current `default-directory' is prepended."
+  (let ((dir (if (file-remote-p path)
+                 path
+               (concat (file-remote-p default-directory) path))))
+    (when (file-directory-p dir)
+      (setq default-directory dir))))
+
 (defun ff/vterm-toggle-alignment ()
   "Toggle the alignment of the vterm windows between vertical and horizontal."
   (interactive)
@@ -147,9 +157,7 @@ https://github.com/akermu/emacs-libvterm/issues/518"
   (add-hook 'vterm-exit-functions (lambda(_ _) (kill-buffer-and-window)))
   (add-to-list 'vterm-keymap-exceptions "M-:")
   ;; this is required for directory tracking in zsh
-  (add-to-list 'vterm-eval-cmds '("update-pwd" (lambda (path)
-                                                 (when (file-directory-p path)
-                                                   (setq default-directory path)))))
+  (add-to-list 'vterm-eval-cmds '("update-pwd" ff/vterm-update-pwd))
   :bind
   (:map global-map
         ("C-x j" . ff/start-vterm)

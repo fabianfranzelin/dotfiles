@@ -76,7 +76,8 @@ install_apt_packages() {
         autorandr \
         gdbserver \
         patchelf \
-        psmisc
+        psmisc \
+        pylint
 
     # Create save path for flameshot
     mkdir -p "${HOME}/Pictures/Screenshots"

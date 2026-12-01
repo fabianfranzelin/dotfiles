@@ -82,7 +82,9 @@ FRAME: frame"
   "Define the name of a project as the name of the root directory.
 
 DIR: root directory of project"
-  (file-name-nondirectory (directory-file-name (file-name-directory dir))))
+  (let ((name (file-name-nondirectory (directory-file-name (file-name-directory dir))))
+        (host (file-remote-p dir 'host)))
+    (if host (format "%s@%s" name host) name)))
 
 (defun ff/project--switch-to-tab (project-dir)
   "Switch to the tab named after PROJECT-DIR, creating it if needed."
@@ -126,7 +128,6 @@ PROJECT: path to project"
                              (affe-find "Fuzzy find")))
   (project-vc-extra-root-markers '(".project.el"))
   (project-vc-ignores '("build/" "install/" ".*cache/" "__pycache__"))
-  (project-prune-zombie-projects '((prompt . file-remote-p)))
   :bind
   (:map project-prefix-map
         ("P" . ff/project-switch-project)
@@ -134,6 +135,15 @@ PROJECT: path to project"
         ("v" . project-vc-dir)
         ("t" . ff/project-project-tab)
         ("C" . run-command)))
+
+;; `vc-ignore-dir-regexp' excludes Tramp paths (see ff-core.el) to keep
+;; VC off remote files, but `project-try-vc' reuses it as the stop
+;; regexp for its root search, which disables projects on remote hosts.
+(define-advice project-try-vc (:around (fn dir) ff/allow-remote)
+  (let ((vc-ignore-dir-regexp (if (file-remote-p dir)
+                                  locate-dominating-stop-dir-regexp
+                                vc-ignore-dir-regexp)))
+    (funcall fn dir)))
 
 ;; Ignore certain folders for project.el ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;,
 (defun ff/project--ignored-roots ()
