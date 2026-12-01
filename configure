@@ -311,6 +311,7 @@ create_symlinks()
 
     # Correct ssh permissions and create socket folder, if necessary
     chmod 600 "${HOME}/.ssh/config"
+    chmod 600 "${HOME}/.ssh/config.d/"*
     mkdir -p "${HOME}/.ssh/socket"
 }
 
