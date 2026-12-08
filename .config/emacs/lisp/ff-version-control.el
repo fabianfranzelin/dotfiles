@@ -96,8 +96,13 @@ Otherwise, open the repository's main page."
 (use-package ztree
   :straight (ztree :type git :host codeberg :repo "fourier/ztree")
   :commands (ztree-diff ztree-dir)
-  :config
-  (setq ztree-diff-additional-options '("-w" "-i"))
+  :custom
+  (ztree-diff-additional-options '("-w" "-i")))
+
+;; ztree-mode-map lives in ztree-view, which is loaded by ztree-diff/ztree-dir
+;; without ever loading the `ztree' feature itself.
+(use-package ztree-view
+  :straight nil
   :bind
   (:map ztree-mode-map
         ("C-<tab>" . nil)
