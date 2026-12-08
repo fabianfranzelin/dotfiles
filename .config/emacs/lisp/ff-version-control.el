@@ -114,7 +114,26 @@ Otherwise, open the repository's main page."
         ("f" . ztree-jump-side)
         ("b" . ztree-jump-side)
         ("TAB" . ztree-perform-action)
+        ("e" . ztree-perform-action)
         ("l" . ztree-move-up-in-tree)))
+
+;; dired-like marks and batch actions for ztree-diff
+(use-package ff-ztree-mark
+  :straight nil
+  :after ztree-diff
+  :bind
+  (:map ztreediff-mode-map
+        ("m" . ff-ztree-mark)
+        ("u" . ff-ztree-unmark)
+        ("U" . ff-ztree-unmark-all)
+        ("t" . ff-ztree-toggle-marks)
+        ("% m" . ff-ztree-mark-regexp)
+        ("M d" . ff-ztree-mark-different)
+        ("C" . ff-ztree-copy)
+        ("D" . ff-ztree-delete)
+        ("r" . ff-ztree-rescan)
+        ("d" . ff-ztree-diff)
+        ("*" . ff-ztree-dired)))
 
 ;; Github integration via consult-gh
 (use-package consult-gh
