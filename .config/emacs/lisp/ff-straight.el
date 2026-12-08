@@ -4,8 +4,12 @@
 
 ;;; Code:
 
-;; Skip file modification checks for faster startup
-(customize-set-variable 'straight-check-for-modifications nil)
+;; Detect changed repositories with find(1) at startup and in
+;; `straight-check-all', so updated packages are always rebuilt.
+;; `only-once' is omitted on purpose; it would make `straight-check-all'
+;; skip packages already registered in this session.
+(customize-set-variable 'straight-check-for-modifications
+                        '(find-at-startup find-when-checking))
 
 ;; use latest develop for straight itself; check
 ;; https://github.com/radian-software/straight.el/issues/1059
@@ -29,6 +33,27 @@
       (goto-char (point-max))
       (eval-print-last-sexp)))
   (load bootstrap-file nil 'nomessage))
+
+(defvar ff/straight--updating nil
+  "Non-nil while a straight update command is running.")
+
+(defun ff/straight--rebuild-after-update (fn &rest args)
+  "Call FN with ARGS, then rebuild all packages modified by it.
+Nested update commands only trigger a single rebuild at the end."
+  (if ff/straight--updating
+      (apply fn args)
+    (prog1 (let ((ff/straight--updating t))
+             (apply fn args))
+      (straight-check-all))))
+
+(dolist (fn '(straight-pull-package
+              straight-pull-package-and-deps
+              straight-pull-all
+              straight-merge-package
+              straight-merge-package-and-deps
+              straight-merge-all
+              straight-thaw-versions))
+  (advice-add fn :around #'ff/straight--rebuild-after-update))
 
 ;; replace builtin use-package by straights version
 (straight-use-package 'use-package)
