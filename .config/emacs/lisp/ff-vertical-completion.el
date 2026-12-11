@@ -295,14 +295,13 @@ Otherwise move to the beginning of the line."
 ;; Enable richer annotations using the Marginalia package
 (use-package marginalia
   ;; There is not space for marginalia on small screens, hence, I
-  ;; disable it there
-  :if (not (ff/is-mobile))
+  ;; disable it there (see `ff/apply-screen-size-settings')
   :after vertico
   :custom
   (marginalia-field-width 150)       ;; up from default 80
   (marginalia-align-offset 10)       ;; small gap before annotations
   :hook
-  (vertico-mode . marginalia-mode))
+  (vertico-mode . (lambda () (marginalia-mode (if (ff/is-mobile) -1 1)))))
 
 (defun ff/sudo-find-file (file)
   "Open FILE as root."

@@ -80,11 +80,15 @@
 
 (use-package enlight
   ;; The splashscreen does not look good on small displays, hence, I
-  ;; disable it there
-  :if (not (ff/is-mobile))
+  ;; disable it there (see `ff/initial-buffer')
   :straight (:host github :repo "ichernyshovvv/enlight")
   :after grid
   :preface
+  (defun ff/initial-buffer ()
+    "Return the dashboard, or *scratch* on small screens."
+    (if (ff/is-mobile)
+        (get-scratch-buffer-create)
+      (enlight)))
   (defface ff/enlight-yellow-bold
     '((t (:foreground "#cabf00" :bold t)))
     "Yellow bold face")
@@ -131,7 +135,7 @@ FUN: function to be called on the entry's path"
                           `(,name (,fun ,path) ,shortcut)))))
                   entries)))
   :custom
-  (initial-buffer-choice #'enlight)
+  (initial-buffer-choice #'ff/initial-buffer)
   (enlight-content
    (concat
     (grid-make-box `(
@@ -247,27 +251,43 @@ FUN: function to be called on the entry's path"
   "Choose best available font."
   (let ((my-font "JetBrains Mono NL-12.5"))
     (when (and (display-graphic-p)
-               (not (ff/is-mobile))
                (ff/font-available-p "JetBrains Mono NL"))
       (set-face-attribute 'default nil :font my-font :height 125)
       (add-to-list 'default-frame-alist `(font . ,my-font))
       (set-frame-font my-font nil t))))
 
-(ff/run-for-each-frame #'ff/setup-frame-font)
+(defun ff/setup-frame-font-unless-mobile ()
+  "Call `ff/setup-frame-font' unless the screen is small."
+  (when (not (ff/is-mobile))
+    (ff/setup-frame-font)))
+
+(ff/run-for-each-frame #'ff/setup-frame-font-unless-mobile)
 
 ;; Show number of lines in the left side of the buffer
-(when (not (ff/is-mobile))
-  (global-display-line-numbers-mode 1)
+(dolist (mode '(term-mode-hook
+                vterm-mode-hook
+                dired-mode-hook
+                compilation-mode-hook
+                pdf-view-mode-hook
+                enlight-mode-hook
+                agent-shell-mode-hook
+                help-mode-hook))
+  (add-hook mode (lambda () (display-line-numbers-mode 0))))
 
-  (dolist (mode '(term-mode-hook
-                  vterm-mode-hook
-                  dired-mode-hook
-                  compilation-mode-hook
-                  pdf-view-mode-hook
-                  enlight-mode-hook
-                  agent-shell-mode-hook
-                  help-mode-hook))
-    (add-hook mode (lambda () (display-line-numbers-mode 0)))))
+(add-hook 'proced-mode-hook (lambda () (visual-line-mode 0)))
+
+;; Settings that depend on the screen size.  A daemon only learns the
+;; screen size once a client frame exists, so they are (re)applied to
+;; each new frame.
+(defun ff/apply-screen-size-settings ()
+  "Enable or disable settings depending on whether the screen is small."
+  (let ((arg (if (ff/is-mobile) -1 1)))
+    (global-display-line-numbers-mode arg)
+    (global-visual-line-mode arg)
+    (when (fboundp 'marginalia-mode)
+      (marginalia-mode arg))))
+
+(ff/run-for-each-frame #'ff/apply-screen-size-settings)
 
 ;; Don't use continuation character.
 (setq-default fringe-indicator-alist (delq (assq 'continuation fringe-indicator-alist) fringe-indicator-alist))
@@ -278,13 +298,6 @@ FUN: function to be called on the entry's path"
 
 ;; show column numbers on the modeline
 (column-number-mode 1)
-
-;; enable visual line mode to truncate long line
-(when (not (ff/is-mobile))
-  (global-visual-line-mode t)
-
-  (dolist (mode '(proced-mode-hook))
-    (add-hook mode (lambda () (visual-line-mode 0)))))
 
 (add-hook 'text-mode-hook #'visual-wrap-prefix-mode)
 (add-hook 'prog-mode-hook #'visual-wrap-prefix-mode)
@@ -332,14 +345,18 @@ FUN: function to be called on the entry's path"
 ;; is easier with this setting.
 (use-package olivetti
   ;; Do not waste screen space on small screens
-  :if (not (ff/is-mobile))
+  :preface
+  (defun ff/olivetti-mode-unless-mobile ()
+    "Enable `olivetti-mode' unless the screen is small."
+    (unless (ff/is-mobile)
+      (olivetti-mode 1)))
   :custom
   (olivetti-body-width 120)
   :hook
-  (org-mode . olivetti-mode)
-  (rst-mode . olivetti-mode)
-  (markdown-ts-mode . olivetti-mode)
-  (LaTeX-mode . olivetti-mode)
+  (org-mode . ff/olivetti-mode-unless-mobile)
+  (rst-mode . ff/olivetti-mode-unless-mobile)
+  (markdown-ts-mode . ff/olivetti-mode-unless-mobile)
+  (LaTeX-mode . ff/olivetti-mode-unless-mobile)
   :bind
   (:map olivetti-mode-map
         ("C-c }" . nil)
