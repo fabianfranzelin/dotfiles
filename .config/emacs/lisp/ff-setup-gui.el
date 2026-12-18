@@ -88,7 +88,13 @@
     "Non-nil if the selected frame should show the dashboard."
     (and (display-graphic-p) (not (ff/is-mobile))))
   (defun ff/initial-buffer ()
-    "Return the dashboard, or *scratch* in terminals and on small screens."
+    "Return the dashboard, or *scratch* in terminals and on small screens.
+Startup warnings may be shown in a selected side window (popper).
+Select the main window first, so the returned buffer does not replace
+them."
+    (let ((main (window-main-window)))
+      (when (window-live-p main)
+        (select-window main)))
     (if (ff/enlight-frame-p)
         (enlight)
       (get-scratch-buffer-create)))

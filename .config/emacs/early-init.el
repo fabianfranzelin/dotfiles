@@ -105,5 +105,19 @@
 (add-to-list 'warning-suppress-types '(emacs system-sleep))
 (add-to-list 'warning-suppress-types '(straight))
 
+;; Do not pop up the *Warnings* buffer during startup; warnings are
+;; still logged there.  A daemon (Emacs 31+) would otherwise display
+;; them in its first client frame, ignoring `warning-suppress-types'.
+(defun ff/skip-warnings-display (&rest _)
+  "Do not display the warnings buffer.")
+
+(defun ff/restore-warnings-display ()
+  "Display warnings again once the first command runs."
+  (advice-remove 'warning--display-buffer #'ff/skip-warnings-display)
+  (remove-hook 'pre-command-hook #'ff/restore-warnings-display))
+
+(advice-add 'warning--display-buffer :override #'ff/skip-warnings-display)
+(add-hook 'pre-command-hook #'ff/restore-warnings-display)
+
 (provide 'early-init)
 ;;; early-init.el ends here
