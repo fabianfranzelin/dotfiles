@@ -29,12 +29,14 @@
   "Working time tracking based on Org clocking."
   :group 'org-clock)
 
-(defcustom ff/worktime-file
-  (expand-file-name "~/workspace/org_personal/notes/journal/clocking.org")
-  "Org file holding the working time records."
+(defcustom ff/worktime-file "notes/journal/clocking.org"
+  "Org file holding the working time records.
+A relative file name is resolved against the current `org-directory',
+so the file follows `ff/org-switch-directory'."
   :type 'file)
 
-(defcustom ff/worktime-daily-target '((2027 . 7))
+(defcustom ff/worktime-daily-target '((2026 . 7)
+                                      (2027 . 7))
   "Alist mapping a year to the daily target working time.
 The value is either a number of hours or an \"H:MM\" string.  Holidays
 and vacation days are credited with this amount."
@@ -146,14 +148,42 @@ Override it per day with the BREAK property."
 ;; -------------------------------------------------------------------
 ;; Outline navigation (year -> week -> day)
 ;; -------------------------------------------------------------------
+(defun ff/worktime--file ()
+  "Return the absolute name of the worktime file."
+  (expand-file-name ff/worktime-file org-directory))
+
+(defun ff/worktime--ensure-file ()
+  "Return the buffer visiting the worktime file.
+Create the file if it does not exist and add a heading for the current
+year (including its public holidays) if there is none."
+  (let ((file (ff/worktime--file)))
+    (unless (file-exists-p file)
+      (make-directory (file-name-directory file) t)
+      (with-temp-file file
+        (insert "#+TITLE: Worktime\n\n"))
+      (message "Created worktime file %s" file))
+    (let ((buf (find-file-noselect file)))
+      (with-current-buffer buf
+        (unless (derived-mode-p 'org-mode) (org-mode))
+        (save-excursion
+          (save-restriction
+            (widen)
+            (let ((year (ff/worktime--year (ff/worktime--today)))
+                  (inhibit-read-only t))
+              (unless (ff/worktime--find-year year)
+                (ff/worktime--goto-year year)
+                (save-buffer))))))
+      buf)))
+
 (defmacro ff/worktime--with-file (&rest body)
-  "Run BODY in the widened buffer visiting `ff/worktime-file'."
+  "Run BODY in the widened buffer visiting the worktime file.
+The buffer is modified even if it is read-only (e.g. in `view-mode')."
   (declare (indent 0))
-  `(with-current-buffer (find-file-noselect ff/worktime-file)
-     (unless (derived-mode-p 'org-mode) (org-mode))
-     (save-restriction
-       (widen)
-       ,@body)))
+  `(with-current-buffer (ff/worktime--ensure-file)
+     (let ((inhibit-read-only t))
+       (save-restriction
+         (widen)
+         ,@body))))
 
 (defun ff/worktime--block (kind scope)
   "Return a worktime clocktable block of KIND with SCOPE."
@@ -179,9 +209,10 @@ Override it per day with the BREAK property."
   "Return the end of the subtree whose heading is at POS."
   (save-excursion (goto-char pos) (org-end-of-subtree t t) (point)))
 
-(defun ff/worktime--find-child (beg end level key getkey text)
+(defun ff/worktime--find-child (beg end level key getkey text &optional descending)
   "Find the heading of LEVEL between BEG and END whose GETKEY returns KEY.
-If there is none, insert TEXT so that the headings stay sorted by key.
+If there is none, insert TEXT so that the headings stay sorted by key,
+in descending order if DESCENDING is non-nil.
 Return (POSITION . CREATED)."
   (goto-char beg)
   (let ((re (format "^%s " (regexp-quote (make-string level ?*))))
@@ -192,7 +223,8 @@ Return (POSITION . CREATED)."
       (let ((k (funcall getkey)))
         (cond ((null k))
               ((string= k key) (setq found (point)))
-              ((string> k key) (setq insert-pos (point)))))
+              ((if descending (string< k key) (string> k key))
+               (setq insert-pos (point)))))
       (forward-line 1))
     (if found
         (cons found nil)
@@ -214,7 +246,8 @@ Return (POSITION . CREATED)."
   (let* ((key (number-to-string year))
          (res (ff/worktime--find-child
                (point-min) (point-max) 1 key #'ff/worktime--year-key
-               (concat "* " key "\n" (ff/worktime--block 'year 'tree)))))
+               (concat "* " key "\n" (ff/worktime--block 'year 'tree))
+               t)))
     (if (not (cdr res))
         (goto-char (car res))
       (ff/worktime--import-holidays-1 year)
@@ -280,6 +313,16 @@ Return (POSITION . CREATED)."
   "Update the week and year reports containing DATE."
   (ff/worktime--update-block-at (ff/worktime--goto-week date))
   (ff/worktime--update-block-at (ff/worktime--goto-year (ff/worktime--year date))))
+
+(defun ff/worktime--update-all ()
+  "Update all reports in the current buffer.
+Unlike `org-update-all-dblocks', errors are not swallowed."
+  (save-excursion
+    (goto-char (point-min))
+    (while (re-search-forward "^[ \t]*#\\+BEGIN: clocktable" nil t)
+      (beginning-of-line)
+      (org-update-dblock)
+      (forward-line 1))))
 
 ;; -------------------------------------------------------------------
 ;; Report data
@@ -511,7 +554,7 @@ report (`year' or `week')."
 (defun ff/worktime-open ()
   "Open the worktime file."
   (interactive)
-  (pop-to-buffer (find-file-noselect ff/worktime-file)))
+  (pop-to-buffer (ff/worktime--ensure-file)))
 
 (defun ff/worktime-clock-in ()
   "Clock in on today's heading, creating year, week and day as needed."
@@ -534,7 +577,8 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
   (interactive "P")
   (unless (org-clocking-p) (user-error "No running clock"))
   (let ((buf (marker-buffer org-clock-hd-marker))
-        (hd (copy-marker org-clock-hd-marker)))
+        (hd (copy-marker org-clock-hd-marker))
+        (inhibit-read-only t))
     (org-clock-out)
     (with-current-buffer buf
       (save-excursion
@@ -543,7 +587,7 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
           (goto-char hd)
           (when no-break (org-entry-put nil "BREAK" "0:00"))
           (when-let* ((date (ff/worktime--day-key))
-                      ((file-equal-p (buffer-file-name) ff/worktime-file)))
+                      ((file-equal-p (buffer-file-name) (ff/worktime--file))))
             (ff/worktime--refresh date))))
       (save-buffer))
     (set-marker hd nil)))
@@ -599,7 +643,7 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
               (org-toggle-tag "vacation" 'on)
               (setq n (1+ n)))))
         (setq date (ff/worktime--add-days date 1)))
-      (org-update-all-dblocks)
+      (ff/worktime--update-all)
       (save-buffer))
     (message "%d vacation day(s) added" n)))
 
@@ -618,14 +662,14 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
   (ff/worktime--with-file
     (ff/worktime--goto-year year)
     (ff/worktime--import-holidays-1 year)
-    (org-update-all-dblocks)
+    (ff/worktime--update-all)
     (save-buffer)))
 
 (defun ff/worktime-update-reports ()
   "Update all reports in the worktime file."
   (interactive)
   (ff/worktime--with-file
-    (org-update-all-dblocks)
+    (ff/worktime--update-all)
     (save-buffer)))
 
 (defun ff/worktime-list-missing (year)
