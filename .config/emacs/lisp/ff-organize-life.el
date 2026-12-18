@@ -159,6 +159,29 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
     (not (ff/trusted-file-p (or (buffer-file-name (buffer-base-buffer))
                                 default-directory))))
   (customize-set-variable 'org-confirm-babel-evaluate #'ff/org-confirm-babel-evaluate)
+
+  ;; Navigate the calendar of the date prompt with f/b (day), n/p (week),
+  ;; F/B (month) and N/P (year).  The keys only navigate while the prompt
+  ;; is empty, otherwise they insert themselves so "+2fri" can be typed.
+  (defun ff/org-read-date-nav (command)
+    "Return a command calling COMMAND if the prompt is empty, else self-insert."
+    (lambda ()
+      (interactive)
+      (if (string-blank-p (minibuffer-contents))
+          (call-interactively command)
+        (call-interactively #'self-insert-command))))
+
+  (pcase-dolist (`(,key . ,command)
+                 '(("f" . org-calendar-forward-day)
+                   ("b" . org-calendar-backward-day)
+                   ("n" . org-calendar-forward-week)
+                   ("p" . org-calendar-backward-week)
+                   ("F" . org-calendar-forward-month)
+                   ("B" . org-calendar-backward-month)
+                   ("N" . org-calendar-forward-year)
+                   ("P" . org-calendar-backward-year)))
+    (keymap-set org-read-date-minibuffer-local-map key
+                (ff/org-read-date-nav command)))
   :bind
   (:map global-map
         ("C-x n b" . ff/org-switch-directory)
