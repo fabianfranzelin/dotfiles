@@ -947,7 +947,8 @@ completion or `M-x' prompt) is active."
                               compilation-mode
                               reverso-result-mode
                               special-mode
-                              flymake-diagnostics-buffer-mode))
+                              flymake-diagnostics-buffer-mode
+                              elisp-compile-mode))
   :hook
   (after-init . popper-mode)
   (after-init . popper-echo-mode)
@@ -984,23 +985,23 @@ completion or `M-x' prompt) is active."
   ;; which would otherwise load rg while Emacs starts
   (eval
    '(rg-define-search ff/rg-current-dir
-    "Search for thing at point in files matching the current file
+      "Search for thing at point in files matching the current file
     under the current directory."
-    :dir current
-    :flags ("--hidden")
-    :query ask
-    :format literal
-    :menu ("Search" "a" "(ff) Current folder"))
+      :dir current
+      :flags ("--hidden")
+      :query ask
+      :format literal
+      :menu ("Search" "a" "(ff) Current folder"))
    t)
   (eval
    '(rg-define-search ff/rg-current-project
-    "Search for thing at point in files matching the current file
+      "Search for thing at point in files matching the current file
     under the project directory."
-    :dir (ff/project-root)
-    :flags ("--hidden")
-    :query ask
-    :format literal
-    :menu ("Search" "P" "(ff) Project"))
+      :dir (ff/project-root)
+      :flags ("--hidden")
+      :query ask
+      :format literal
+      :menu ("Search" "P" "(ff) Project"))
    t))
 
 ;; -------------------------------------------------------------------

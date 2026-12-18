@@ -175,6 +175,13 @@ Set as a buffer-local variable so EPA never prompts on save."
 
 (add-hook 'find-file-hook #'ff/ebdb-set-encrypt-to)
 
+;; EBDB is loaded lazily via `require' inside the functions below.
+(defvar ebdb-db-list)
+(declare-function ebdb-save-ebdb "ebdb-com" (&optional some))
+(declare-function ebdb-mail-dwim-completion-at-point-function "ebdb" ())
+(declare-function ebdb-message-complete-mail-cleanup "ebdb-message"
+                  (str buffer pos &rest args))
+
 (defun ff/ebdb-update-message-recipients ()
   "Create or update EBDB records for recipients of the current message,
 then persist the database to disk so new contacts survive Emacs exit."
@@ -243,15 +250,22 @@ completion hooks directly.  This mirrors the `capf' branch of
         gnus-agent nil
         ;; No local, unencrypted copies of outgoing mail.
         gnus-message-archive-group nil
-        ;; Do not prompt "How many articles?" -- just fetch the newest 100.
+        ;; Do not prompt "How many articles?".
         gnus-large-newsgroup nil
+        ;; Upper bound for `C-u RET' (show all articles).
         gnus-newsgroup-maximum-articles 100
-        ;; Cache read articles locally so re-opening is instant / offline-capable.
+        ;; Only fetch the headers of the newest 100 articles (read or unread)
+        ;; when entering an IMAP group.  Without this Gnus downloads the
+        ;; headers of *every* unread article each time INBOX is opened.
+        ;; Groups of the primary select method carry no "backend:" prefix.
+        gnus-parameters '(("\\`[^:]+\\'" (display . 100)))
+        ;; Fetch only the text parts of an article; attachments are
+        ;; downloaded on demand when their button is used.
+        nnimap-fetch-partial-articles "text/"
+        ;; The article cache stays passive: articles are cached only when
+        ;; entered explicitly with `*' (no unencrypted copies of all mail).
         gnus-use-cache 'passive
-        gnus-cache-enter-articles '(ticked dormant read)
-        gnus-cache-remove-articles '(read)
         gnus-cache-directory (locate-user-emacs-file "gnus/cache/")
-        gnus-cacheable-groups "^nnimap"
         ;; Stop the cursor from jumping to the bottom when all emails are read
         gnus-auto-select-first nil
         ;; Disable threading so newest replies aren't visually buried under older parents
@@ -259,6 +273,32 @@ completion hooks directly.  This mirrors the `capf' branch of
         ;; Sort summary buffers newest first: latest article/thread on top.
         gnus-article-sort-functions '((not gnus-article-sort-by-date))
         gnus-thread-sort-functions '((not gnus-thread-sort-by-most-recent-date))))
+
+(defvar ff/gnus-window-switch-commands
+  '(gnus-article-show-summary gnus-summary-select-article-buffer)
+  "Commands whose purpose is to move point between summary and article.")
+
+(defun ff/gnus-keep-selected-window (orig setting &rest args)
+  "Call ORIG with SETTING and ARGS, keeping the user's selected window.
+Gnus selects the window marked `point' in `gnus-buffer-configuration'
+whenever it redisplays an article, which pulls the cursor back to the
+summary.  If the previously selected window still shows the same
+buffer afterwards, select it again -- unless `this-command' is an
+explicit window switch from `ff/gnus-window-switch-commands'."
+  (let* ((win (selected-window))
+         (win-buffer (window-buffer win)))
+    (prog1 (apply orig setting args)
+      (when (and (eq setting 'article)
+                 (not (memq this-command ff/gnus-window-switch-commands))
+                 (window-live-p win)
+                 (not (eq win (selected-window)))
+                 (eq (window-frame win) (selected-frame))
+                 (eq (window-buffer win) win-buffer))
+        (let ((buffer (current-buffer)))
+          (select-window win)
+          (set-buffer buffer))))))
+
+(advice-add 'gnus-configure-windows :around #'ff/gnus-keep-selected-window)
 
 (defun ff/message-mail-other-window (&optional to subject)
   "Compose a message in another window; delete that window on exit or kill.
