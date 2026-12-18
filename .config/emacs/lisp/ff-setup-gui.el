@@ -79,16 +79,26 @@
   :straight (:host github :repo "ichernyshovvv/grid.el"))
 
 (use-package enlight
-  ;; The splashscreen does not look good on small displays, hence, I
-  ;; disable it there (see `ff/initial-buffer')
+  ;; The splashscreen does not look good in terminals or on small
+  ;; displays, hence, I disable it there (see `ff/enlight-frame-p')
   :straight (:host github :repo "ichernyshovvv/enlight")
   :after grid
   :preface
+  (defun ff/enlight-frame-p ()
+    "Non-nil if the selected frame should show the dashboard."
+    (and (display-graphic-p) (not (ff/is-mobile))))
   (defun ff/initial-buffer ()
-    "Return the dashboard, or *scratch* on small screens."
-    (if (ff/is-mobile)
-        (get-scratch-buffer-create)
-      (enlight)))
+    "Return the dashboard, or *scratch* in terminals and on small screens."
+    (if (ff/enlight-frame-p)
+        (enlight)
+      (get-scratch-buffer-create)))
+  (defun ff/hide-enlight-unless-gui ()
+    "Replace the dashboard with *scratch* in a new unsuitable client frame."
+    (unless (ff/enlight-frame-p)
+      (dolist (window (window-list nil 'no-minibuf))
+        (when (with-current-buffer (window-buffer window)
+                (derived-mode-p 'enlight-mode))
+          (set-window-buffer window (get-scratch-buffer-create))))))
   (defface ff/enlight-yellow-bold
     '((t (:foreground "#cabf00" :bold t)))
     "Yellow bold face")
@@ -162,7 +172,9 @@ FUN: function to be called on the entry's path"
                                        ("Downloads" "~/Downloads" "D"))
                                      #'dired))))
                      :align center
-                     :width 80)))))
+                     :width 80))))
+  :config
+  (add-hook 'server-after-make-frame-hook #'ff/hide-enlight-unless-gui))
 
 ;; -------------------------------------------------------------------
 ;; Doom Color themes
