@@ -14,6 +14,7 @@
 (require 'ff-version-control)
 (require 'ff-project-management)
 (require 'ff-organize-life)
+(require 'ff-worktime)
 (require 'ff-programming-settings)
 (require 'ff-spellcheck)
 (require 'ff-write-documents)
