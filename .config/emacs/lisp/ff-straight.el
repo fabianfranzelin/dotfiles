@@ -20,6 +20,12 @@
 ;; https://github.com/radian-software/straight.el#overriding-recipes
 (customize-set-variable 'straight-repository-user "radian-software")
 
+;; Do not check the minimum versions of dependencies.  Many packages
+;; declare MELPA versions (e.g. date-based ones) that never appear in the
+;; upstream sources straight.el builds from, so the check produces
+;; warnings at every startup that `straight-pull-package' cannot fix.
+(customize-set-variable 'straight-check-dependency-versions nil)
+
 ;; Download straight directly from github
 (defvar bootstrap-version)
 (let ((bootstrap-file
