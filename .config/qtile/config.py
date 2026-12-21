@@ -13,7 +13,9 @@ from libqtile.lazy import lazy  # type: ignore
 
 mod = "mod4"
 my_term = "terminator" if socket.gethostname() in ["pauline", "thinkpad"] else "ghostty"
-my_browser = "firefox"
+# Wrapper from install_firefox strips proxy env vars; qtile's PATH lacks ~/.local/bin
+_firefox_wrapper = Path("~/.local/bin/firefox").expanduser()
+my_browser = str(_firefox_wrapper) if _firefox_wrapper.exists() else "firefox"
 
 keys = [
     Key(

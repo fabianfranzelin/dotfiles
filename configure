@@ -50,6 +50,10 @@ DESCRIPTION
               Install Qtile
        --skip-qtile
               Skip Qtile installation
+       --install-firefox
+              Install Firefox with system proxy integration
+       --skip-firefox
+              Skip Firefox installation
        --upgrade-packages
               Check for newer versions of third-party packages and
               update versions.conf (does not install anything)
@@ -90,6 +94,7 @@ __SHELL_LIB="${DOTFILES}/.config/shell"
 . "${__SHELL_LIB}/func/install_docker"
 . "${__SHELL_LIB}/func/install_emacs"
 . "${__SHELL_LIB}/func/install_qtile"
+. "${__SHELL_LIB}/func/install_firefox"
 . "${__SHELL_LIB}/func/install_zsh"
 . "${__SHELL_LIB}/func/install_termux"
 . "${__SHELL_LIB}/func/upgrade_packages"
@@ -170,6 +175,14 @@ while [ "${#}" -gt 0 ]; do
             SKIP_QTILE=1
             shift # past argument
             ;;
+        '--install-firefox')
+            INSTALL_FIREFOX=1
+            shift # past argument
+            ;;
+        '--skip-firefox')
+            SKIP_FIREFOX=1
+            shift # past argument
+            ;;
         '--install-zsh')
             INSTALL_ZSH=1
             shift # past argument
@@ -205,6 +218,7 @@ done
 install_device_blackview()
 {
     install_base
+    install_firefox
     install_git
     install_npm
     install_zsh
@@ -215,6 +229,7 @@ install_device_blackview()
 install_device_pauline()
 {
     install_base
+    install_firefox
     install_git
     install_npm
     install_zsh
@@ -225,6 +240,7 @@ install_device_pauline()
 install_device_thinkpad()
 {
     install_base
+    install_firefox
     install_git
     install_npm
     install_zsh
@@ -342,6 +358,11 @@ if { [ -n "${INSTALL_ALL}" ] && [ -z "${SKIP_BASE}" ]; } || [ -n "${INSTALL_BASE
 then
     install_base
     install_git
+fi
+
+if { [ -n "${INSTALL_ALL}" ] && [ -z "${SKIP_FIREFOX}" ]; } || [ -n "${INSTALL_FIREFOX}" ]
+then
+    install_firefox
 fi
 
 if { [ -n "${INSTALL_ALL}" ] && [ -z "${SKIP_GIT}" ]; } || [ -n "${INSTALL_GIT}" ]

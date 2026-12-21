@@ -402,6 +402,15 @@ Runs the shell asynchronously unless SYNC is non-nil."
       (push (cons "no_proxy" (replace-regexp-in-string "," " " no-proxy)) result))
     result))
 
+(defun ff/--firefox-proxy-mode (mode)
+  "Set the GNOME proxy MODE that Firefox follows.
+MODE is \"auto\" (PAC) or \"none\" (direct).  Firefox must use system
+proxy settings and run without proxy env vars (see install_firefox)."
+  (when (executable-find "gsettings")
+    (unless (zerop (call-process "gsettings" nil nil nil
+                                 "set" "org.gnome.system.proxy" "mode" mode))
+      (message "Could not set org.gnome.system.proxy mode to %s" mode))))
+
 (defun ff/proxy-disable ()
   "Disable proxy for the running Emacs instance."
   (interactive)
@@ -711,7 +720,8 @@ Example usage:
      :utils "sshfs-pauline"
      :silent-success t))
   (defun ff/dwim-shell-commands-osd-vpn-connect ()
-    "Connect to VPN from OSD, then enable proxy on success."
+    "Connect to VPN from OSD, then enable proxy on success.
+On the work machine, also switch Firefox to PAC."
     (interactive)
     (dwim-shell-command-on-marked-files
      "Connects to VPN from OSD."
@@ -723,12 +733,15 @@ Example usage:
        (if (= (process-exit-status process) 0)
            (progn
              (when ff/--proxy-env-backup (ff/proxy-enable))
+             (when (ff/work-machine-p) (ff/--firefox-proxy-mode "auto"))
              (kill-buffer buffer))
          (message "osd-vpn-connect failed; proxy left unchanged")))))
   (defun ff/dwim-shell-commands-osd-vpn-disconnect ()
-    "Disable proxy, then disconnect VPN from OSD."
+    "Disable proxy, then disconnect VPN from OSD.
+On the work machine, also switch Firefox to no proxy."
     (interactive)
     (ff/proxy-disable)
+    (when (ff/work-machine-p) (ff/--firefox-proxy-mode "none"))
     (dwim-shell-command-on-marked-files
      "Disconnects to VPN from OSD."
      "osd-vpn-disconnect"
