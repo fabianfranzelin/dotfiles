@@ -6,11 +6,16 @@
 ;;   ** KW NN (dd.mm.–dd.mm.)     (weekly report: one row per weekday)
 ;;   *** YYYY-MM-DD Day           (LOGBOOK with CLOCK lines)
 ;;
+;; Years and weeks are sorted with the newest on top, days ascending.
+;;
 ;; Every day with clocked time gets a break of `ff/worktime-break'
 ;; subtracted, unless its BREAK property says otherwise.  Days tagged
 ;; :holiday: or :vacation: are credited with the daily target of the
-;; year (`ff/worktime-daily-target').  The reports are dynamic
-;; `org-clocktable' blocks using `ff/worktime-clocktable-formatter'.
+;; year (`ff/worktime-daily-target').  Vacation on a holiday or a
+;; weekend is not counted.  Vacation on `ff/worktime-half-vacation-days'
+;; (24 and 31 December) counts as half a vacation day each, and booking
+;; one of them books the others of that year too.  The reports are
+;; dynamic `org-clocktable' blocks using `ff/worktime-clocktable-formatter'.
 
 ;;; Code:
 (require 'cl-lib)
@@ -62,6 +67,12 @@ Override it per day with the BREAK property."
     (holiday-fixed 12 26 "2. Weihnachtstag"))
   "Public holidays (Baden-Württemberg) in `calendar-holidays' format."
   :type 'sexp)
+
+(defcustom ff/worktime-half-vacation-days '((12 . 24) (12 . 31))
+  "Days, as (MONTH . DAY), on which vacation counts as half a vacation day.
+The day is still credited with the full daily target.  Booking vacation
+on one of these days books all of them in the same year."
+  :type '(alist :key-type integer :value-type integer))
 
 ;; -------------------------------------------------------------------
 ;; Dates and durations
@@ -144,6 +155,17 @@ Override it per day with the BREAK property."
                           (substring-no-properties (cadr h)))
                     res))))))
     (sort (delete-dups res) (lambda (a b) (string< (car a) (car b))))))
+
+(defun ff/worktime--half-vacation-dates (year)
+  "Return the dates of `ff/worktime-half-vacation-days' in YEAR."
+  (mapcar (lambda (md) (format "%04d-%02d-%02d" year (car md) (cdr md)))
+          ff/worktime-half-vacation-days))
+
+(defun ff/worktime--vacation-share (date)
+  "Return the vacation days used by vacation on DATE (0.5 or 1)."
+  (if (member date (ff/worktime--half-vacation-dates (ff/worktime--year date)))
+      0.5
+    1))
 
 ;; -------------------------------------------------------------------
 ;; Outline navigation (year -> week -> day)
@@ -277,7 +299,8 @@ Return (POSITION . CREATED)."
            2 start (lambda () (org-entry-get nil "WEEK_START"))
            (concat "** " (ff/worktime--week-title start) "\n"
                    ":PROPERTIES:\n:WEEK_START: " start "\n:END:\n"
-                   (ff/worktime--block 'week 'subtree)))))))
+                   (ff/worktime--block 'week 'subtree))
+           t)))))
 
 (defun ff/worktime--goto-day (date)
   "Go to the day heading of DATE, creating it if needed."
@@ -307,13 +330,21 @@ YEAR has a daily target).  Return non-nil if a week was created."
     (save-excursion
       (while (and (= (ff/worktime--year date) year) (not (string> date today)))
         (unless (ff/worktime--find-week year (ff/worktime--week-start date))
-          (push (copy-marker (ff/worktime--goto-week date)) created))
+          (push (copy-marker (ff/worktime--goto-week date) t) created))
         (setq date (ff/worktime--add-days (ff/worktime--week-start date) 7)))
       (when (and created (not no-update) (alist-get year ff/worktime-daily-target))
         (dolist (m created) (ff/worktime--update-block-at m))
         (ff/worktime--update-block-at (ff/worktime--find-year year))))
     (dolist (m created) (set-marker m nil))
     (and created t)))
+
+(defun ff/worktime--sort-weeks (year)
+  "Sort the week headings of YEAR in descending order."
+  (when-let* ((ypos (ff/worktime--find-year year)))
+    (save-excursion
+      (goto-char ypos)
+      (when (save-excursion (org-goto-first-child))
+        (org-sort-entries nil ?R nil nil "WEEK_START")))))
 
 (defun ff/worktime--mark-day (date tag &optional name)
   "Tag the day DATE with TAG and store NAME as HOLIDAY property."
@@ -395,11 +426,12 @@ TARGET is the daily target in minutes, TODAY the current date."
                 0))
          (holiday (and workday (member "holiday" tags) t))
          (vacation (and workday (not holiday) (member "vacation" tags) t))
+         (vacfrac (if vacation (ff/worktime--vacation-share date) 0))
          (missing (and workday (string< date today) (zerop clocked)
                        (not holiday) (not vacation) (not (plist-get data :open))))
          (work (- clocked brk))
-         (vac (if vacation target 0))
          (hol (if holiday target 0))
+         (vac (if vacation target 0))
          (tgt (if (and workday (or holiday vacation (not (string> date today))))
                   target 0)))
     (list :date date
@@ -408,6 +440,7 @@ TARGET is the daily target in minutes, TODAY the current date."
           :work work
           :vacation vac
           :holiday hol
+          :vacation-days vacfrac
           :target tgt
           :balance (- (+ work vac hol) tgt)
           :missing missing
@@ -416,7 +449,7 @@ TARGET is the daily target in minutes, TODAY the current date."
                                    (and (plist-get data :open) "OPEN CLOCK")
                                    (and missing "MISSING")
                                    (and holiday (or (plist-get data :holiday) "holiday"))
-                                   (and vacation "vacation")
+                                   (and vacation (if (< vacfrac 1) "vacation (½)" "vacation"))
                                    (and (not workday) (> clocked 0) "weekend")
                                    (and (> clocked 0) (zerop brk) "no break")))
                    ", "))))
@@ -560,7 +593,7 @@ TARGET is the daily target in minutes, TODAY the current date."
        `(("Category" "Days" "Hours")
          hline
          ("Work" ,(number-to-string (ff/worktime--count all :work)) ,(ff/worktime--hm work))
-         ("Vacation" ,(number-to-string (ff/worktime--count all :vacation)) ,(ff/worktime--hm vac))
+         ("Vacation" ,(format "%g" (ff/worktime--sum all :vacation-days)) ,(ff/worktime--hm vac))
          ("Public holidays" ,(number-to-string (ff/worktime--count all :holiday)) ,(ff/worktime--hm hol))
          hline
          ("Total" "" ,(ff/worktime--hm (+ work vac hol))))))))
@@ -668,25 +701,33 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
       (save-buffer))))
 
 (defun ff/worktime-add-vacation (from to)
-  "Mark all weekdays from FROM to TO that are not holidays as vacation."
+  "Mark all weekdays from FROM to TO that are not holidays as vacation.
+If the range contains one of `ff/worktime-half-vacation-days', the
+others of that year are booked as well."
   (interactive (list (org-read-date nil nil nil "Vacation from: ")
                      (org-read-date nil nil nil "Vacation to: ")))
   (when (string> from to) (user-error "End date before start date"))
-  (let ((date from) (n 0) cache)
+  (let ((date from) (n 0) dates cache)
+    (while (not (string> date to))
+      (push date dates)
+      (let ((halves (ff/worktime--half-vacation-dates (ff/worktime--year date))))
+        (when (member date halves)
+          (setq dates (append halves dates))))
+      (setq date (ff/worktime--add-days date 1)))
     (ff/worktime--with-file
-      (while (not (string> date to))
+      (dolist (date (sort (delete-dups dates) #'string<))
         (let* ((year (ff/worktime--year date))
                (hols (or (alist-get year cache)
                          (setf (alist-get year cache) (ff/worktime--holidays year)))))
           (when (and (ff/worktime--workday-p date) (not (assoc date hols)))
             (ff/worktime--goto-day date)
-            (unless (member "holiday" (org-get-tags nil t))
-              (org-toggle-tag "vacation" 'on)
-              (setq n (1+ n)))))
-        (setq date (ff/worktime--add-days date 1)))
+            (let ((tags (org-get-tags nil t)))
+              (unless (or (member "holiday" tags) (member "vacation" tags))
+                (org-toggle-tag "vacation" 'on)
+                (setq n (+ n (ff/worktime--vacation-share date))))))))
       (ff/worktime--update-all)
       (save-buffer))
-    (message "%d vacation day(s) added" n)))
+    (message "%g vacation day(s) added" n)))
 
 (defun ff/worktime-add-holiday (date name)
   "Mark DATE as public holiday called NAME."
@@ -708,7 +749,8 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
 
 (defun ff/worktime-update-reports ()
   "Update all reports in the worktime file.
-Missing weeks of all years up to today are created first."
+Missing weeks of all years up to today are created first and the weeks
+are sorted with the newest on top."
   (interactive)
   (ff/worktime--with-file
     (let ((this-year (ff/worktime--year (ff/worktime--today)))
@@ -719,9 +761,35 @@ Missing weeks of all years up to today are created first."
           (push (string-to-number (match-string 1)) years)))
       (dolist (y years)
         (when (<= y this-year)
-          (ff/worktime--ensure-weeks y t))))
+          (ff/worktime--ensure-weeks y t))
+        (ff/worktime--sort-weeks y)))
     (ff/worktime--update-all)
     (save-buffer)))
+
+(defun ff/worktime-update-section ()
+  "Update the reports of the section at point.
+On a day or week heading, update that week and its year; on a year
+heading, update the year.  Outside the worktime file, update the
+current week and year."
+  (interactive)
+  (if (not (and buffer-file-name
+                (file-equal-p buffer-file-name (ff/worktime--file))))
+      (ff/worktime--with-file
+        (ff/worktime--refresh (ff/worktime--today))
+        (save-buffer))
+    (let ((inhibit-read-only t))
+      (save-excursion
+        (save-restriction
+          (widen)
+          (condition-case nil
+              (org-back-to-heading t)
+            (error (user-error "Not in a worktime section")))
+          (while (and (> (org-current-level) 2) (org-up-heading-safe)))
+          (when (= (org-current-level) 2)
+            (ff/worktime--update-block-at (point))
+            (org-up-heading-safe))
+          (ff/worktime--update-block-at (point))))
+      (save-buffer))))
 
 (defun ff/worktime-list-missing (year)
   "Select a missing day or open clock of YEAR and fix it.
@@ -778,6 +846,7 @@ Uses the current year unless called with a prefix argument."
   "H" #'ff/worktime-import-holidays
   "m" #'ff/worktime-list-missing
   "r" #'ff/worktime-update-reports
+  "u" #'ff/worktime-update-section
   "f" #'ff/worktime-open)
 
 (keymap-global-set "C-c w" ff/worktime-map)
