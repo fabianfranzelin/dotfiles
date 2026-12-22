@@ -168,6 +168,77 @@ on one of these days books all of them in the same year."
     1))
 
 ;; -------------------------------------------------------------------
+;; Point preservation
+;; -------------------------------------------------------------------
+(defun ff/worktime--dblock-offset ()
+  "Return (BEGIN . OFFSET) if the line at point is inside a dynamic block.
+BEGIN is the start of the #+BEGIN: line, OFFSET the number of lines from
+there to point, or `end' on the #+END: line."
+  (save-excursion
+    (beginning-of-line)
+    (let ((case-fold-search t)
+          (bol (point)))
+      (unless (looking-at "[ \t]*#\\+BEGIN:")
+        (let ((on-end (looking-at "[ \t]*#\\+END:")))
+          (when (and (re-search-backward "^[ \t]*#\\+\\(BEGIN\\|END\\):" nil t)
+                     (string-equal-ignore-case (match-string 1) "BEGIN"))
+            (cons (point) (if on-end 'end (count-lines (point) bol)))))))))
+
+(defun ff/worktime--save-pos (pos)
+  "Return a record of POS that survives edits and report updates.
+Inside a dynamic block, whose content is replaced on update, POS is
+kept as line and column relative to the block."
+  (save-excursion
+    (goto-char pos)
+    (let ((col (current-column)))
+      (if-let* ((block (ff/worktime--dblock-offset)))
+          (list 'block (copy-marker (car block) t) (cdr block) col)
+        (list 'marker (copy-marker pos))))))
+
+(defun ff/worktime--restore-pos (rec)
+  "Return the position recorded in REC and release its marker."
+  (pcase rec
+    (`(marker ,m)
+     (prog1 (marker-position m) (set-marker m nil)))
+    (`(block ,m ,offset ,col)
+     (prog1 (save-excursion
+              (goto-char m)
+              (let* ((case-fold-search t)
+                     (end (save-excursion
+                            (and (re-search-forward "^[ \t]*#\\+END:" nil t)
+                                 (line-beginning-position)))))
+                (if (eq offset 'end)
+                    (when end (goto-char end))
+                  (forward-line offset)
+                  (when (and end (>= (point) end))
+                    (goto-char end)
+                    (forward-line -1)))
+                (move-to-column col)
+                (point)))
+       (set-marker m nil)))))
+
+(defun ff/worktime--keeping-point (fn)
+  "Call FN, then restore point and the windows showing the current buffer.
+Neither text inserted or deleted elsewhere nor updated reports move them."
+  (let* ((buf (current-buffer))
+         (pt (ff/worktime--save-pos (point)))
+         (windows (mapcar (lambda (w)
+                            (list w
+                                  (ff/worktime--save-pos (window-point w))
+                                  (ff/worktime--save-pos (window-start w))))
+                          (get-buffer-window-list buf nil t))))
+    (unwind-protect
+        (funcall fn)
+      (with-current-buffer buf
+        (pcase-dolist (`(,w ,wp ,ws) windows)
+          (let ((start (ff/worktime--restore-pos ws))
+                (point (ff/worktime--restore-pos wp)))
+            (when (window-live-p w)
+              (set-window-start w start t)
+              (set-window-point w point))))
+        (goto-char (ff/worktime--restore-pos pt))))))
+
+;; -------------------------------------------------------------------
 ;; Outline navigation (year -> week -> day)
 ;; -------------------------------------------------------------------
 (defun ff/worktime--file ()
@@ -188,29 +259,33 @@ missing weeks of the current year up to today."
     (let ((buf (find-file-noselect file)))
       (with-current-buffer buf
         (unless (derived-mode-p 'org-mode) (org-mode))
-        (save-excursion
-          (save-restriction
-            (widen)
-            (let ((year (ff/worktime--year (ff/worktime--today)))
-                  (inhibit-read-only t)
-                  changed)
-              (unless (ff/worktime--find-year year)
-                (ff/worktime--goto-year year)
-                (setq changed t))
-              (when (ff/worktime--ensure-weeks year)
-                (setq changed t))
-              (when changed (save-buffer))))))
+        (ff/worktime--keeping-point
+         (lambda ()
+           (save-restriction
+             (widen)
+             (let ((year (ff/worktime--year (ff/worktime--today)))
+                   (inhibit-read-only t)
+                   changed)
+               (unless (ff/worktime--find-year year)
+                 (ff/worktime--goto-year year)
+                 (setq changed t))
+               (when (ff/worktime--ensure-weeks year)
+                 (setq changed t))
+               (when changed (save-buffer)))))))
       buf)))
 
 (defmacro ff/worktime--with-file (&rest body)
   "Run BODY in the widened buffer visiting the worktime file.
-The buffer is modified even if it is read-only (e.g. in `view-mode')."
+The buffer is modified even if it is read-only (e.g. in `view-mode').
+Point and the windows showing the buffer keep their positions."
   (declare (indent 0))
   `(with-current-buffer (ff/worktime--ensure-file)
      (let ((inhibit-read-only t))
-       (save-restriction
-         (widen)
-         ,@body))))
+       (ff/worktime--keeping-point
+        (lambda ()
+          (save-restriction
+            (widen)
+            ,@body))))))
 
 (defun ff/worktime--block (kind scope)
   "Return a worktime clocktable block of KIND with SCOPE."
@@ -312,6 +387,19 @@ Return (POSITION . CREATED)."
            (concat "*** " date " "
                    (ff/worktime--format (ff/worktime--time date) "%a") "\n"))))))
 
+(defun ff/worktime--find-day (date)
+  "Return the position of the day heading of DATE, or nil."
+  (save-excursion
+    (goto-char (point-min))
+    (and (re-search-forward (format "^\\*\\*\\* +%s\\([ \t]\\|$\\)" (regexp-quote date))
+                            nil t)
+         (line-beginning-position))))
+
+(defun ff/worktime--day-tags (date)
+  "Return the local tags of the day heading of DATE without creating it."
+  (when-let* ((pos (ff/worktime--find-day date)))
+    (save-excursion (goto-char pos) (org-get-tags nil t))))
+
 (defun ff/worktime--find-week (year start)
   "Return non-nil if YEAR has a week heading starting on START."
   (when-let* ((ypos (ff/worktime--find-year year)))
@@ -339,12 +427,22 @@ YEAR has a daily target).  Return non-nil if a week was created."
     (and created t)))
 
 (defun ff/worktime--sort-weeks (year)
-  "Sort the week headings of YEAR in descending order."
+  "Sort the week headings of YEAR in descending order.
+Nothing happens if they are sorted already, as sorting rebuilds the
+subtree and so loses the positions of point and markers in it."
   (when-let* ((ypos (ff/worktime--find-year year)))
     (save-excursion
       (goto-char ypos)
-      (when (save-excursion (org-goto-first-child))
-        (org-sort-entries nil ?R nil nil "WEEK_START")))))
+      (let (keys)
+        (when (org-goto-first-child)
+          (push (or (org-entry-get nil "WEEK_START") "") keys)
+          (while (org-get-next-sibling)
+            (push (or (org-entry-get nil "WEEK_START") "") keys)))
+        (unless (seq-every-p #'identity
+                             (cl-mapcar (lambda (later earlier) (not (string< earlier later)))
+                                        keys (cdr keys)))
+          (goto-char ypos)
+          (org-sort-entries nil ?R nil nil "WEEK_START"))))))
 
 (defun ff/worktime--mark-day (date tag &optional name)
   "Tag the day DATE with TAG and store NAME as HOLIDAY property."
@@ -623,6 +721,123 @@ report (`year' or `week')."
         (kind (user-error "Unknown :worktime report %S" kind))))))
 
 ;; -------------------------------------------------------------------
+;; Booking checks
+;; -------------------------------------------------------------------
+(defun ff/worktime--heading-day ()
+  "Return the date of the day heading containing point, or nil."
+  (save-excursion
+    (condition-case nil
+        (progn (org-back-to-heading t) (ff/worktime--day-key))
+      (error nil))))
+
+(defun ff/worktime--clock-ranges (&optional no-running)
+  "Return the clock ranges of the current buffer, sorted by start.
+Each is a plist with :start, :end (nil for the running clock) and :day,
+the date of the day heading holding it.  Open clocks that are not
+running are ignored; with NO-RUNNING the running clock is ignored too."
+  (let ((re (concat "^[ \t]*" org-clock-string
+                    "[ \t]*\\(\\[[^]\n]+\\]\\)--\\(\\[[^]\n]+\\]\\)"))
+        ranges)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward re nil t)
+        (let ((s (match-string 1))
+              (e (match-string 2)))
+          (push (list :start (org-time-string-to-time s)
+                      :end (org-time-string-to-time e)
+                      :day (ff/worktime--heading-day))
+                ranges))))
+    (when (and (not no-running)
+               (org-clocking-p)
+               (eq (marker-buffer org-clock-marker) (current-buffer)))
+      (push (list :start org-clock-start-time
+                  :end nil
+                  :day (save-excursion
+                         (goto-char org-clock-hd-marker)
+                         (ff/worktime--day-key)))
+            ranges))
+    (sort ranges (lambda (a b) (time-less-p (plist-get a :start)
+                                            (plist-get b :start))))))
+
+(defun ff/worktime--overlaps (start end &optional no-running)
+  "Return the clock ranges overlapping START to END.
+END nil means open ended.  Ranges that only touch do not overlap.
+NO-RUNNING is passed to `ff/worktime--clock-ranges'."
+  (seq-filter (lambda (r)
+                (let ((s (plist-get r :start))
+                      (e (plist-get r :end)))
+                  (and (or (null e) (time-less-p start e))
+                       (or (null end) (time-less-p s end)))))
+              (ff/worktime--clock-ranges no-running)))
+
+(defun ff/worktime--describe-time (time date)
+  "Format TIME as HH:MM, prefixed by its date unless that is DATE."
+  (ff/worktime--format time (if (equal (ff/worktime--format time) date)
+                                "%H:%M"
+                              "%Y-%m-%d %H:%M")))
+
+(defun ff/worktime--describe-range (range date)
+  "Describe the clock RANGE; times on DATE are shown without date."
+  (let ((s (plist-get range :start))
+        (e (plist-get range :end)))
+    (if e
+        (format "%s–%s" (ff/worktime--describe-time s date)
+                (ff/worktime--describe-time e date))
+      (format "running clock since %s" (ff/worktime--describe-time s date)))))
+
+(defun ff/worktime--clocked-days ()
+  "Return a hash table DATE -> clock ranges booked on that day."
+  (let ((days (make-hash-table :test #'equal)))
+    (dolist (r (ff/worktime--clock-ranges))
+      (when-let* ((d (plist-get r :day)))
+        (push r (gethash d days))))
+    days))
+
+(defun ff/worktime--clocked-summary (ranges)
+  "Describe the clocked time of RANGES, e.g. \"3:15, running clock\"."
+  (let ((minutes (apply #'+ (mapcar (lambda (r)
+                                      (if-let* ((e (plist-get r :end)))
+                                          (round (float-time
+                                                  (time-subtract e (plist-get r :start)))
+                                                 60)
+                                        0))
+                                    ranges)))
+        (running (seq-some (lambda (r) (null (plist-get r :end))) ranges)))
+    (string-join (delq nil (list (and (or (> minutes 0) (not running))
+                                      (format "%d:%02d" (/ minutes 60) (% minutes 60)))
+                                 (and running "running clock")))
+                 ", ")))
+
+(defun ff/worktime--reject (what reasons)
+  "Reject the booking WHAT with a `user-error' listing REASONS."
+  (user-error "Rejected %s: %s; nothing was booked" what (string-join reasons "; ")))
+
+(defun ff/worktime--check-clock (what date start end &optional no-running)
+  "Reject the clock booking WHAT on DATE from START to END if it conflicts.
+END nil means open ended.  The booking conflicts if it overlaps a clock
+range or DATE is a vacation day.  NO-RUNNING ignores the running clock."
+  (let ((reasons
+         (delq nil
+               (list (and (member "vacation" (ff/worktime--day-tags date))
+                          (format "%s is a vacation day" date))
+                     (when-let* ((o (ff/worktime--overlaps start end no-running)))
+                       (concat "overlaps "
+                               (mapconcat (lambda (r) (ff/worktime--describe-range r date))
+                                          o ", ")))))))
+    (when reasons (ff/worktime--reject what reasons))))
+
+(defun ff/worktime--open-clock-start (date)
+  "Return the start of an open clock on the day heading of DATE, or nil."
+  (when-let* ((pos (ff/worktime--find-day date)))
+    (save-excursion
+      (goto-char pos)
+      (let ((end (save-excursion (outline-next-heading) (point))))
+        (when (re-search-forward (concat "^[ \t]*" org-clock-string
+                                         "[ \t]*\\(\\[[^]\n]*\\]\\)[ \t]*$")
+                                 end t)
+          (org-time-string-to-time (match-string-no-properties 1)))))))
+
+;; -------------------------------------------------------------------
 ;; Commands
 ;; -------------------------------------------------------------------
 (defun ff/worktime-open ()
@@ -631,19 +846,30 @@ report (`year' or `week')."
   (pop-to-buffer (ff/worktime--ensure-file)))
 
 (defun ff/worktime-clock-in ()
-  "Clock in on today's heading, creating year, week and day as needed."
+  "Clock in on today's heading, creating year, week and day as needed.
+Rejected on a vacation day and if it would overlap a booked clock range."
   (interactive)
   (let ((date (ff/worktime--today)))
     (ff/worktime--target (ff/worktime--year date))
-    (ff/worktime--with-file
-      (ff/worktime--goto-day date)
-      (let* ((tags (org-get-tags nil t))
-             (kind (cond ((member "holiday" tags) "a holiday")
-                         ((member "vacation" tags) "a vacation day"))))
-        (when (and kind (not (y-or-n-p (format "%s is %s.  Clock in anyway? " date kind))))
-          (user-error "Aborted")))
-      (org-clock-in)
-      (save-buffer))))
+    (with-current-buffer (ff/worktime--ensure-file)
+      (let ((inhibit-read-only t))
+        (save-restriction
+          (widen)
+          ;; With `org-clock-in-resume', an open clock is resumed from its start.
+          (let* ((open (ff/worktime--open-clock-start date))
+                 (start (or open (current-time))))
+            (ff/worktime--check-clock
+             (if open
+                 (format "clock-in resuming the open clock of %s"
+                         (ff/worktime--describe-time open date))
+               (format "clock-in at %s" (ff/worktime--describe-time start date)))
+             date start nil t))
+          (ff/worktime--goto-day date)
+          (when (and (member "holiday" (org-get-tags nil t))
+                     (not (y-or-n-p (format "%s is a holiday.  Clock in anyway? " date))))
+            (user-error "Aborted"))
+          (org-clock-in)
+          (save-buffer))))))
 
 (defun ff/worktime-clock-out (&optional no-break)
   "Clock out and refresh the reports.
@@ -653,16 +879,18 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
   (let ((buf (marker-buffer org-clock-hd-marker))
         (hd (copy-marker org-clock-hd-marker))
         (inhibit-read-only t))
-    (org-clock-out)
     (with-current-buffer buf
-      (save-excursion
-        (save-restriction
-          (widen)
-          (goto-char hd)
-          (when no-break (org-entry-put nil "BREAK" "0:00"))
-          (when-let* ((date (ff/worktime--day-key))
-                      ((file-equal-p (buffer-file-name) (ff/worktime--file))))
-            (ff/worktime--refresh date))))
+      (ff/worktime--keeping-point
+       (lambda ()
+         (org-clock-out)
+         (save-excursion
+           (save-restriction
+             (widen)
+             (goto-char hd)
+             (when no-break (org-entry-put nil "BREAK" "0:00"))
+             (when-let* ((date (ff/worktime--day-key))
+                         ((file-equal-p (buffer-file-name) (ff/worktime--file))))
+               (ff/worktime--refresh date))))))
       (save-buffer))
     (set-marker hd nil)))
 
@@ -678,32 +906,38 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
 
 (defun ff/worktime-add-entry (date start end &optional no-break)
   "Add a clock entry on DATE from START to END (HH:MM).
-With prefix argument NO-BREAK, do not subtract a break for that day."
+With prefix argument NO-BREAK, do not subtract a break for that day.
+Rejected on a vacation day and if it overlaps a booked clock range,
+including the running clock."
   (interactive (list (org-read-date nil nil nil "Day: ")
                      (ff/worktime--read-time "Start (HH:MM): ")
                      (ff/worktime--read-time "End (HH:MM): ")
                      current-prefix-arg))
   (unless (string< start end) (user-error "End must be after start"))
-  (cl-flet ((ts (hm) (ff/worktime--format
-                      (ff/worktime--time date (string-to-number (substring hm 0 2))
-                                         (string-to-number (substring hm 3 5)))
-                      "[%Y-%m-%d %a %H:%M]")))
-    (ff/worktime--with-file
-      (ff/worktime--goto-day date)
-      (when no-break (org-entry-put nil "BREAK" "0:00"))
-      (org-clock-find-position nil)
-      (insert-before-markers-and-inherit "\n")
-      (backward-char 1)
-      (indent-according-to-mode)
-      (insert org-clock-string " " (ts start) "--" (ts end))
-      (org-clock-update-time-maybe)
-      (ff/worktime--refresh date)
-      (save-buffer))))
+  (cl-flet ((tm (hm) (ff/worktime--time date (string-to-number (substring hm 0 2))
+                                        (string-to-number (substring hm 3 5)))))
+    (let ((from (tm start))
+          (to (tm end)))
+      (ff/worktime--with-file
+        (ff/worktime--check-clock (format "%s %s–%s" date start end) date from to)
+        (ff/worktime--goto-day date)
+        (when no-break (org-entry-put nil "BREAK" "0:00"))
+        (org-clock-find-position nil)
+        (insert-before-markers-and-inherit "\n")
+        (backward-char 1)
+        (indent-according-to-mode)
+        (insert org-clock-string " "
+                (ff/worktime--format from "[%Y-%m-%d %a %H:%M]") "--"
+                (ff/worktime--format to "[%Y-%m-%d %a %H:%M]"))
+        (org-clock-update-time-maybe)
+        (ff/worktime--refresh date)
+        (save-buffer)))))
 
 (defun ff/worktime-add-vacation (from to)
   "Mark all weekdays from FROM to TO that are not holidays as vacation.
 If the range contains one of `ff/worktime-half-vacation-days', the
-others of that year are booked as well."
+others of that year are booked as well.  The whole range is rejected
+if a day to be booked already has clocked time."
   (interactive (list (org-read-date nil nil nil "Vacation from: ")
                      (org-read-date nil nil nil "Vacation to: ")))
   (when (string> from to) (user-error "End date before start date"))
@@ -715,25 +949,46 @@ others of that year are booked as well."
           (setq dates (append halves dates))))
       (setq date (ff/worktime--add-days date 1)))
     (ff/worktime--with-file
-      (dolist (date (sort (delete-dups dates) #'string<))
-        (let* ((year (ff/worktime--year date))
-               (hols (or (alist-get year cache)
-                         (setf (alist-get year cache) (ff/worktime--holidays year)))))
-          (when (and (ff/worktime--workday-p date) (not (assoc date hols)))
-            (ff/worktime--goto-day date)
-            (let ((tags (org-get-tags nil t)))
-              (unless (or (member "holiday" tags) (member "vacation" tags))
-                (org-toggle-tag "vacation" 'on)
-                (setq n (+ n (ff/worktime--vacation-share date))))))))
+      (let ((clocked (ff/worktime--clocked-days))
+            book conflicts)
+        (dolist (date (sort (delete-dups dates) #'string<))
+          (let* ((year (ff/worktime--year date))
+                 (hols (or (alist-get year cache)
+                           (setf (alist-get year cache) (ff/worktime--holidays year)))))
+            (when (and (ff/worktime--workday-p date) (not (assoc date hols)))
+              (let ((tags (ff/worktime--day-tags date)))
+                (unless (or (member "holiday" tags) (member "vacation" tags))
+                  (push date book)
+                  (when-let* ((ranges (gethash date clocked)))
+                    (push (format "%s (%s%s)" date
+                                  (ff/worktime--clocked-summary ranges)
+                                  (if (or (string< date from) (string> date to))
+                                      ", booked along as half vacation day"
+                                    ""))
+                          conflicts)))))))
+        (when conflicts
+          (ff/worktime--reject (format "vacation %s–%s" from to)
+                               (list (concat "clocked time on "
+                                             (string-join (nreverse conflicts) ", ")))))
+        (dolist (date (nreverse book))
+          (ff/worktime--goto-day date)
+          (org-toggle-tag "vacation" 'on)
+          (setq n (+ n (ff/worktime--vacation-share date)))))
       (ff/worktime--update-all)
       (save-buffer))
     (message "%g vacation day(s) added" n)))
 
 (defun ff/worktime-add-holiday (date name)
-  "Mark DATE as public holiday called NAME."
+  "Mark DATE as public holiday called NAME.
+Rejected if DATE is not a holiday yet and already has clocked time."
   (interactive (list (org-read-date nil nil nil "Holiday: ")
                      (read-string "Name: ")))
   (ff/worktime--with-file
+    (unless (member "holiday" (ff/worktime--day-tags date))
+      (when-let* ((ranges (gethash date (ff/worktime--clocked-days))))
+        (ff/worktime--reject (format "holiday %s" date)
+                             (list (format "clocked time on %s (%s)" date
+                                           (ff/worktime--clocked-summary ranges))))))
     (ff/worktime--mark-day date "holiday" (unless (string-empty-p name) name))
     (ff/worktime--refresh date)
     (save-buffer)))
@@ -778,17 +1033,19 @@ current week and year."
         (ff/worktime--refresh (ff/worktime--today))
         (save-buffer))
     (let ((inhibit-read-only t))
-      (save-excursion
-        (save-restriction
-          (widen)
-          (condition-case nil
-              (org-back-to-heading t)
-            (error (user-error "Not in a worktime section")))
-          (while (and (> (org-current-level) 2) (org-up-heading-safe)))
-          (when (= (org-current-level) 2)
-            (ff/worktime--update-block-at (point))
-            (org-up-heading-safe))
-          (ff/worktime--update-block-at (point))))
+      (ff/worktime--keeping-point
+       (lambda ()
+         (save-excursion
+           (save-restriction
+             (widen)
+             (condition-case nil
+                 (org-back-to-heading t)
+               (error (user-error "Not in a worktime section")))
+             (while (and (> (org-current-level) 2) (org-up-heading-safe)))
+             (when (= (org-current-level) 2)
+               (ff/worktime--update-block-at (point))
+               (org-up-heading-safe))
+             (ff/worktime--update-block-at (point))))))
       (save-buffer))))
 
 (defun ff/worktime-list-missing (year)
