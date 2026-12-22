@@ -65,6 +65,27 @@
   :config
   (agent-shell-tramp-mode 1))
 
+(use-package agent-shell-consult
+  :straight (:host github :repo "Gleek/agent-shell-consult")
+  :after (agent-shell consult)
+  :custom
+  (agent-shell-consult-session-agents '(agent-shell-opencode-make-agent-config))
+  (agent-shell-consult-resume-commands '((opencode "opencode2" "--session")))
+  :config
+  (defvar ff/consult-source-agent-shell
+    `( :name     "Agent Shell"
+       :narrow   ?a
+       :hidden   t
+       :category buffer
+       :face     consult-buffer
+       :history  buffer-name-history
+       :state    ,#'consult--buffer-state
+       :items    ,(lambda () (mapcar #'buffer-name (agent-shell-buffers))))
+    "Agent-shell buffers for `consult-buffer', narrowed with \"a\".")
+  (add-to-list 'consult-buffer-sources 'ff/consult-source-agent-shell 'append)
+  :bind (:map global-map
+              ("C-x a b" . agent-shell-consult)))
+
 (use-package agent-review
   :straight (agent-review :type git :host github :repo "nineluj/agent-review")
   :bind (:map global-map

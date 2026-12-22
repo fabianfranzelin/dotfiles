@@ -365,15 +365,20 @@ TARGET is the daily target in minutes, TODAY the current date."
          (holiday (and workday (member "holiday" tags) t))
          (vacation (and workday (not holiday) (member "vacation" tags) t))
          (missing (and workday (string< date today) (zerop clocked)
-                       (not holiday) (not vacation) (not (plist-get data :open)))))
+                       (not holiday) (not vacation) (not (plist-get data :open))))
+         (work (- clocked brk))
+         (vac (if vacation target 0))
+         (hol (if holiday target 0))
+         (tgt (if (and workday (or holiday vacation (not (string> date today))))
+                  target 0)))
     (list :date date
           :clocked clocked
           :break brk
-          :work (- clocked brk)
-          :vacation (if vacation target 0)
-          :holiday (if holiday target 0)
-          :target (if (and workday (or holiday vacation (not (string> date today))))
-                      target 0)
+          :work work
+          :vacation vac
+          :holiday hol
+          :target tgt
+          :balance (- (+ work vac hol) tgt)
           :missing missing
           :status (string-join
                    (delq nil (list (and (plist-get data :running) "running")
@@ -443,7 +448,7 @@ TARGET is the daily target in minutes, TODAY the current date."
     (setq infos (nreverse infos))
     (ff/worktime--insert-table
      (append
-      '(("Day" "Clocked" "Break" "Work" "Vacation" "Holidays" "Status") hline)
+      '(("Day" "Clocked" "Break" "Work" "Vacation" "Holidays" "Balance" "Status") hline)
       (mapcar (lambda (i)
                 (let ((date (plist-get i :date)))
                   (list (concat date " " (ff/worktime--format (ff/worktime--time date) "%a"))
@@ -455,6 +460,10 @@ TARGET is the daily target in minutes, TODAY the current date."
                         (ff/worktime--hm (plist-get i :work))
                         (ff/worktime--hm (plist-get i :vacation))
                         (ff/worktime--hm (plist-get i :holiday))
+                        (if (and (zerop (plist-get i :target))
+                                 (zerop (plist-get i :balance)))
+                            ""
+                          (ff/worktime--hm (plist-get i :balance) t))
                         (plist-get i :status))))
               infos)
       `(hline
@@ -464,6 +473,7 @@ TARGET is the daily target in minutes, TODAY the current date."
          ,(ff/worktime--hm (ff/worktime--sum infos :work))
          ,(ff/worktime--hm (ff/worktime--sum infos :vacation))
          ,(ff/worktime--hm (ff/worktime--sum infos :holiday))
+         ,(ff/worktime--hm (ff/worktime--sum infos :balance) t)
          ""))))
     (insert "\n")
     (ff/worktime--balance-table infos)))
