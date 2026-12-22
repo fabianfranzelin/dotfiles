@@ -154,8 +154,9 @@ Override it per day with the BREAK property."
 
 (defun ff/worktime--ensure-file ()
   "Return the buffer visiting the worktime file.
-Create the file if it does not exist and add a heading for the current
-year (including its public holidays) if there is none."
+Create the file if it does not exist, add a heading for the current
+year (including its public holidays) if there is none and create the
+missing weeks of the current year up to today."
   (let ((file (ff/worktime--file)))
     (unless (file-exists-p file)
       (make-directory (file-name-directory file) t)
@@ -169,10 +170,14 @@ year (including its public holidays) if there is none."
           (save-restriction
             (widen)
             (let ((year (ff/worktime--year (ff/worktime--today)))
-                  (inhibit-read-only t))
+                  (inhibit-read-only t)
+                  changed)
               (unless (ff/worktime--find-year year)
                 (ff/worktime--goto-year year)
-                (save-buffer))))))
+                (setq changed t))
+              (when (ff/worktime--ensure-weeks year)
+                (setq changed t))
+              (when changed (save-buffer))))))
       buf)))
 
 (defmacro ff/worktime--with-file (&rest body)
@@ -283,6 +288,32 @@ Return (POSITION . CREATED)."
            3 date #'ff/worktime--day-key
            (concat "*** " date " "
                    (ff/worktime--format (ff/worktime--time date) "%a") "\n"))))))
+
+(defun ff/worktime--find-week (year start)
+  "Return non-nil if YEAR has a week heading starting on START."
+  (when-let* ((ypos (ff/worktime--find-year year)))
+    (save-excursion
+      (goto-char ypos)
+      (re-search-forward (format "^[ \t]*:WEEK_START:[ \t]+%s[ \t]*$" (regexp-quote start))
+                         (ff/worktime--subtree-end ypos) t))))
+
+(defun ff/worktime--ensure-weeks (year &optional no-update)
+  "Create the missing week headings of YEAR up to the current week.
+Unless NO-UPDATE, update the reports of the new weeks and of YEAR (if
+YEAR has a daily target).  Return non-nil if a week was created."
+  (let ((date (format "%d-01-01" year))
+        (today (ff/worktime--today))
+        created)
+    (save-excursion
+      (while (and (= (ff/worktime--year date) year) (not (string> date today)))
+        (unless (ff/worktime--find-week year (ff/worktime--week-start date))
+          (push (copy-marker (ff/worktime--goto-week date)) created))
+        (setq date (ff/worktime--add-days (ff/worktime--week-start date) 7)))
+      (when (and created (not no-update) (alist-get year ff/worktime-daily-target))
+        (dolist (m created) (ff/worktime--update-block-at m))
+        (ff/worktime--update-block-at (ff/worktime--find-year year))))
+    (dolist (m created) (set-marker m nil))
+    (and created t)))
 
 (defun ff/worktime--mark-day (date tag &optional name)
   "Tag the day DATE with TAG and store NAME as HOLIDAY property."
@@ -676,9 +707,19 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
     (save-buffer)))
 
 (defun ff/worktime-update-reports ()
-  "Update all reports in the worktime file."
+  "Update all reports in the worktime file.
+Missing weeks of all years up to today are created first."
   (interactive)
   (ff/worktime--with-file
+    (let ((this-year (ff/worktime--year (ff/worktime--today)))
+          years)
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^\\* \\([0-9]\\{4\\}\\)[ \t]*$" nil t)
+          (push (string-to-number (match-string 1)) years)))
+      (dolist (y years)
+        (when (<= y this-year)
+          (ff/worktime--ensure-weeks y t))))
     (ff/worktime--update-all)
     (save-buffer)))
 
