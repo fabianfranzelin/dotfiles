@@ -904,91 +904,127 @@ With prefix argument NO-BREAK, do not subtract a break for that day."
     (ff/worktime--refresh date)
     (save-buffer)))
 
+(defun ff/worktime--date-time (date hm)
+  "Return the time value of DATE (\"YYYY-MM-DD\") at HM (\"HH:MM\")."
+  (ff/worktime--time date (string-to-number (substring hm 0 2))
+                     (string-to-number (substring hm 3 5))))
+
 (defun ff/worktime-add-entry (date start end &optional no-break)
   "Add a clock entry on DATE from START to END (HH:MM).
 With prefix argument NO-BREAK, do not subtract a break for that day.
 Rejected on a vacation day and if it overlaps a booked clock range,
-including the running clock."
-  (interactive (list (org-read-date nil nil nil "Day: ")
-                     (ff/worktime--read-time "Start (HH:MM): ")
-                     (ff/worktime--read-time "End (HH:MM): ")
-                     current-prefix-arg))
+including the running clock.  Interactively, a vacation day is rejected
+before the times are read and a START inside a booked range before END
+is read."
+  (interactive
+   (let ((date (org-read-date nil nil nil "Day: ")))
+     (ff/worktime--with-file
+       (when (member "vacation" (ff/worktime--day-tags date))
+         (ff/worktime--reject (format "entry on %s" date)
+                              (list (format "%s is a vacation day" date)))))
+     (let ((start (ff/worktime--read-time "Start (HH:MM): ")))
+       (ff/worktime--with-file
+         (let ((from (ff/worktime--date-time date start)))
+           ;; The first minute of the entry overlaps iff START lies in a range.
+           (ff/worktime--check-clock (format "entry on %s starting %s" date start)
+                                     date from (time-add from 60))))
+       (list date start
+             (ff/worktime--read-time "End (HH:MM): ")
+             current-prefix-arg))))
   (unless (string< start end) (user-error "End must be after start"))
-  (cl-flet ((tm (hm) (ff/worktime--time date (string-to-number (substring hm 0 2))
-                                        (string-to-number (substring hm 3 5)))))
-    (let ((from (tm start))
-          (to (tm end)))
-      (ff/worktime--with-file
-        (ff/worktime--check-clock (format "%s %s–%s" date start end) date from to)
-        (ff/worktime--goto-day date)
-        (when no-break (org-entry-put nil "BREAK" "0:00"))
-        (org-clock-find-position nil)
-        (insert-before-markers-and-inherit "\n")
-        (backward-char 1)
-        (indent-according-to-mode)
-        (insert org-clock-string " "
-                (ff/worktime--format from "[%Y-%m-%d %a %H:%M]") "--"
-                (ff/worktime--format to "[%Y-%m-%d %a %H:%M]"))
-        (org-clock-update-time-maybe)
-        (ff/worktime--refresh date)
-        (save-buffer)))))
+  (let ((from (ff/worktime--date-time date start))
+        (to (ff/worktime--date-time date end)))
+    (ff/worktime--with-file
+      (ff/worktime--check-clock (format "%s %s–%s" date start end) date from to)
+      (ff/worktime--goto-day date)
+      (when no-break (org-entry-put nil "BREAK" "0:00"))
+      (org-clock-find-position nil)
+      (insert-before-markers-and-inherit "\n")
+      (backward-char 1)
+      (indent-according-to-mode)
+      (insert org-clock-string " "
+              (ff/worktime--format from "[%Y-%m-%d %a %H:%M]") "--"
+              (ff/worktime--format to "[%Y-%m-%d %a %H:%M]"))
+      (org-clock-update-time-maybe)
+      (ff/worktime--refresh date)
+      (save-buffer))))
 
-(defun ff/worktime-add-vacation (from to)
-  "Mark all weekdays from FROM to TO that are not holidays as vacation.
-If the range contains one of `ff/worktime-half-vacation-days', the
-others of that year are booked as well.  The whole range is rejected
-if a day to be booked already has clocked time."
-  (interactive (list (org-read-date nil nil nil "Vacation from: ")
-                     (org-read-date nil nil nil "Vacation to: ")))
-  (when (string> from to) (user-error "End date before start date"))
-  (let ((date from) (n 0) dates cache)
+(defun ff/worktime--vacation-days (from to what)
+  "Return the dates from FROM to TO to be booked as vacation.
+These are the weekdays that are neither public holidays nor tagged as
+holiday or vacation, plus the other `ff/worktime-half-vacation-days'
+of a year if one of them is in the range.  Reject the booking WHAT if
+one of them already has clocked time."
+  (let ((date from) dates cache book conflicts
+        (clocked (ff/worktime--clocked-days)))
     (while (not (string> date to))
       (push date dates)
       (let ((halves (ff/worktime--half-vacation-dates (ff/worktime--year date))))
         (when (member date halves)
           (setq dates (append halves dates))))
       (setq date (ff/worktime--add-days date 1)))
+    (dolist (date (sort (delete-dups dates) #'string<))
+      (let* ((year (ff/worktime--year date))
+             (hols (or (alist-get year cache)
+                       (setf (alist-get year cache) (ff/worktime--holidays year)))))
+        (when (and (ff/worktime--workday-p date) (not (assoc date hols)))
+          (let ((tags (ff/worktime--day-tags date)))
+            (unless (or (member "holiday" tags) (member "vacation" tags))
+              (push date book)
+              (when-let* ((ranges (gethash date clocked)))
+                (push (format "%s (%s%s)" date
+                              (ff/worktime--clocked-summary ranges)
+                              (if (or (string< date from) (string> date to))
+                                  ", booked along as half vacation day"
+                                ""))
+                      conflicts)))))))
+    (when conflicts
+      (ff/worktime--reject what (list (concat "clocked time on "
+                                              (string-join (nreverse conflicts) ", ")))))
+    (nreverse book)))
+
+(defun ff/worktime-add-vacation (from to)
+  "Mark all weekdays from FROM to TO that are not holidays as vacation.
+If the range contains one of `ff/worktime-half-vacation-days', the
+others of that year are booked as well.  The whole range is rejected
+if a day to be booked already has clocked time.  Interactively, FROM
+is checked as soon as it is selected."
+  (interactive
+   (let ((from (org-read-date nil nil nil "Vacation from: ")))
+     (ff/worktime--with-file
+       (ff/worktime--vacation-days from from (format "vacation from %s" from)))
+     (let ((to (org-read-date nil nil nil "Vacation to: ")))
+       (when (string> from to) (user-error "End date before start date"))
+       (list from to))))
+  (when (string> from to) (user-error "End date before start date"))
+  (let ((n 0))
     (ff/worktime--with-file
-      (let ((clocked (ff/worktime--clocked-days))
-            book conflicts)
-        (dolist (date (sort (delete-dups dates) #'string<))
-          (let* ((year (ff/worktime--year date))
-                 (hols (or (alist-get year cache)
-                           (setf (alist-get year cache) (ff/worktime--holidays year)))))
-            (when (and (ff/worktime--workday-p date) (not (assoc date hols)))
-              (let ((tags (ff/worktime--day-tags date)))
-                (unless (or (member "holiday" tags) (member "vacation" tags))
-                  (push date book)
-                  (when-let* ((ranges (gethash date clocked)))
-                    (push (format "%s (%s%s)" date
-                                  (ff/worktime--clocked-summary ranges)
-                                  (if (or (string< date from) (string> date to))
-                                      ", booked along as half vacation day"
-                                    ""))
-                          conflicts)))))))
-        (when conflicts
-          (ff/worktime--reject (format "vacation %s–%s" from to)
-                               (list (concat "clocked time on "
-                                             (string-join (nreverse conflicts) ", ")))))
-        (dolist (date (nreverse book))
-          (ff/worktime--goto-day date)
-          (org-toggle-tag "vacation" 'on)
-          (setq n (+ n (ff/worktime--vacation-share date)))))
+      (dolist (date (ff/worktime--vacation-days from to (format "vacation %s–%s" from to)))
+        (ff/worktime--goto-day date)
+        (org-toggle-tag "vacation" 'on)
+        (setq n (+ n (ff/worktime--vacation-share date))))
       (ff/worktime--update-all)
       (save-buffer))
     (message "%g vacation day(s) added" n)))
 
+(defun ff/worktime--check-holiday (date)
+  "Reject booking DATE as holiday if it is none yet and has clocked time."
+  (unless (member "holiday" (ff/worktime--day-tags date))
+    (when-let* ((ranges (gethash date (ff/worktime--clocked-days))))
+      (ff/worktime--reject (format "holiday %s" date)
+                           (list (format "clocked time on %s (%s)" date
+                                         (ff/worktime--clocked-summary ranges)))))))
+
 (defun ff/worktime-add-holiday (date name)
   "Mark DATE as public holiday called NAME.
-Rejected if DATE is not a holiday yet and already has clocked time."
-  (interactive (list (org-read-date nil nil nil "Holiday: ")
-                     (read-string "Name: ")))
+Rejected if DATE is not a holiday yet and already has clocked time.
+Interactively, DATE is checked before the name is read."
+  (interactive
+   (let ((date (org-read-date nil nil nil "Holiday: ")))
+     (ff/worktime--with-file (ff/worktime--check-holiday date))
+     (list date (read-string "Name: "))))
   (ff/worktime--with-file
-    (unless (member "holiday" (ff/worktime--day-tags date))
-      (when-let* ((ranges (gethash date (ff/worktime--clocked-days))))
-        (ff/worktime--reject (format "holiday %s" date)
-                             (list (format "clocked time on %s (%s)" date
-                                           (ff/worktime--clocked-summary ranges))))))
+    (ff/worktime--check-holiday date)
     (ff/worktime--mark-day date "holiday" (unless (string-empty-p name) name))
     (ff/worktime--refresh date)
     (save-buffer)))
