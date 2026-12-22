@@ -409,17 +409,68 @@ Stops any previously running instance first."
 (with-eval-after-load 'embark
   (keymap-set embark-file-map "W" #'ff/serve-html-file))
 
+(defvar ff/org-roam-node-id-history nil
+  "IDs of recently selected org-roam nodes, most recent first.
+Unlike `org-roam-node-history' this is keyed on node IDs, so entries
+stay valid when the displayed title, tags or backlink count change.")
+
+(with-eval-after-load 'savehist
+  (add-to-list 'savehist-additional-variables 'ff/org-roam-node-id-history))
+
+(defun ff/org-roam-node-history-add (node)
+  "Record NODE in `ff/org-roam-node-id-history' and return NODE."
+  (when-let* (((org-roam-node-p node))
+              (id (org-roam-node-id node)))
+    (let ((history-delete-duplicates t))
+      (add-to-history 'ff/org-roam-node-id-history id)))
+  node)
+
+(defun ff/org-roam-node-completions-history-first (completions)
+  "Move COMPLETIONS of recently selected nodes to the front.
+Recent nodes are ordered by `ff/org-roam-node-id-history'; all other
+nodes keep the order given by `org-roam-node-default-sort'."
+  (if (null ff/org-roam-node-id-history)
+      completions
+    (let ((rank (make-hash-table :test #'equal))
+          recent rest)
+      (seq-do-indexed (lambda (id idx) (puthash id idx rank))
+                      ff/org-roam-node-id-history)
+      (dolist (cand completions)
+        (if-let* ((idx (gethash (org-roam-node-id (cdr cand)) rank)))
+            (push (cons idx cand) recent)
+          (push cand rest)))
+      (nconc (mapcar #'cdr (sort recent #'car-less-than-car))
+             (nreverse rest)))))
+
+(with-eval-after-load 'org-roam
+  (advice-add 'org-roam-node-read--completions :filter-return
+              #'ff/org-roam-node-completions-history-first)
+  ;; Outermost depth so that it still wraps the `:override' advice
+  ;; installed by `consult-org-roam-mode'.
+  (advice-add 'org-roam-node-read :filter-return
+              #'ff/org-roam-node-history-add '((depth . -90))))
+
 (defun ff/org-roam-node-visit-other-window (node-cand)
   "Visit the org-roam node behind NODE-CAND in another window.
-Intended as an `embark' action for the `org-roam-node' category."
-  (interactive "sNode: ")
+Intended as an `embark' action for the `org-roam-node' category.
+Deliberately not a command: Embark injects targets of interactive
+actions through the minibuffer, which strips the `node' text
+property and forces an ambiguous title lookup."
   (let ((node (or (get-text-property 0 'node node-cand)
                   (org-roam-node-from-title-or-alias
                    (string-trim
                     (substring-no-properties
                      node-cand 0 (min 80 (length node-cand))))))))
     (unless node (user-error "No org-roam node for: %s" node-cand))
-    (org-roam-node-visit node t)))
+    (ff/org-roam-node-history-add node)
+    (org-roam-node-visit node t)
+    ;; Embark runs non-interactive actions inside `with-selected-window',
+    ;; which restores the original window afterwards. Select the target
+    ;; window once Embark is done.
+    (let ((win (selected-window)))
+      (run-at-time 0 nil (lambda ()
+                           (when (window-live-p win)
+                             (select-window win)))))))
 
 (with-eval-after-load 'embark
   (with-eval-after-load 'org-roam

@@ -16,6 +16,14 @@
 ;; (24 and 31 December) counts as half a vacation day each, and booking
 ;; one of them books the others of that year too.  The reports are
 ;; dynamic `org-clocktable' blocks using `ff/worktime-clocktable-formatter'.
+;;
+;; The year heading may carry the properties OPENING_DATE (YYYY-MM-DD,
+;; default 1 January) and OPENING_BALANCE (signed H:MM).  Days before
+;; the opening date are left out of the reports, and no headings are
+;; created for them; generated ones are deleted.  The balance is the
+;; offset of the year's balance.  Without OPENING_BALANCE, the closing
+;; balance of the previous year is carried over.  Set both with
+;; `ff/worktime-set-opening'.
 
 ;;; Code:
 (require 'cl-lib)
@@ -343,14 +351,15 @@ Return (POSITION . CREATED)."
     (and (re-search-forward (format "^\\* %d[ \t]*$" year) nil t)
          (line-beginning-position))))
 
-(defun ff/worktime--goto-year (year)
-  "Go to the heading of YEAR, creating it (and its holidays) if needed."
+(defun ff/worktime--goto-year (year &optional no-import)
+  "Go to the heading of YEAR, creating it if needed.
+A new heading gets the public holidays of YEAR unless NO-IMPORT."
   (let* ((key (number-to-string year))
          (res (ff/worktime--find-child
                (point-min) (point-max) 1 key #'ff/worktime--year-key
                (concat "* " key "\n" (ff/worktime--block 'year 'tree))
                t)))
-    (if (not (cdr res))
+    (if (or (not (cdr res)) no-import)
         (goto-char (car res))
       (ff/worktime--import-holidays-1 year)
       (goto-char (ff/worktime--find-year year)))))
@@ -410,9 +419,10 @@ Return (POSITION . CREATED)."
 
 (defun ff/worktime--ensure-weeks (year &optional no-update)
   "Create the missing week headings of YEAR up to the current week.
-Unless NO-UPDATE, update the reports of the new weeks and of YEAR (if
-YEAR has a daily target).  Return non-nil if a week was created."
-  (let ((date (format "%d-01-01" year))
+Weeks before the OPENING_DATE of YEAR are not created.  Unless
+NO-UPDATE, update the reports of the new weeks and of YEAR (if YEAR has
+a daily target).  Return non-nil if a week was created."
+  (let ((date (ff/worktime--creation-start year))
         (today (ff/worktime--today))
         created)
     (save-excursion
@@ -451,10 +461,76 @@ subtree and so loses the positions of point and markers in it."
   (when name (org-entry-put nil "HOLIDAY" name)))
 
 (defun ff/worktime--import-holidays-1 (year)
-  "Create holiday headings for all public holidays of YEAR on weekdays."
-  (pcase-dolist (`(,date . ,name) (ff/worktime--holidays year))
-    (when (ff/worktime--workday-p date)
-      (ff/worktime--mark-day date "holiday" name))))
+  "Create holiday headings for the public holidays of YEAR on weekdays.
+Holidays before the OPENING_DATE of YEAR are skipped."
+  (let ((start (ff/worktime--creation-start year)))
+    (pcase-dolist (`(,date . ,name) (ff/worktime--holidays year))
+      (when (and (ff/worktime--workday-p date) (not (string< date start)))
+        (ff/worktime--mark-day date "holiday" name)))))
+
+(defun ff/worktime--creation-start (year)
+  "Return the first date of YEAR for which headings are created.
+This is `ff/worktime--year-start', or 1 January if that is invalid."
+  (or (ignore-errors (ff/worktime--year-start year))
+      (format "%d-01-01" year)))
+
+(defun ff/worktime--generated-p (kind)
+  "Return non-nil if the heading at point is unchanged generated content.
+KIND is `day' for a holiday or empty day, `week' for a week heading
+with its report.  Headings with children never qualify."
+  (let* ((title (org-get-heading t t t t))
+         (tags (org-get-tags nil t))
+         (body-beg (ff/worktime--after-heading (point)))
+         (body-end (save-excursion (outline-next-heading) (point)))
+         (body (buffer-substring-no-properties (min body-beg body-end) body-end))
+         (drawer (lambda (prop)
+                   (concat "\\`[ \t]*:PROPERTIES:[ \t]*\n\\(?:[ \t]*:" prop
+                           ":.*\n\\)?[ \t]*:END:[ \t]*\\(?:\n\\|\\'\\)"))))
+    (and (= body-end (ff/worktime--subtree-end (point)))
+         (pcase kind
+           ('day
+            (and (string-match-p "\\`[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\} [A-Za-z]\\{3\\}\\'" title)
+                 (seq-every-p (lambda (tag) (equal tag "holiday")) tags)
+                 (string-blank-p (replace-regexp-in-string
+                                  (funcall drawer "HOLIDAY") "" body))))
+           ('week
+            (and (string-match-p "\\`KW [0-9]+ (.*)\\'" title)
+                 (null tags)
+                 (string-blank-p
+                  (replace-regexp-in-string
+                   "^[ \t]*#\\+BEGIN: clocktable[^\n]*:worktime week[^\0]*?\n[ \t]*#\\+END:[^\n]*\n?"
+                   "" (replace-regexp-in-string (funcall drawer "WEEK_START") "" body)))))))))
+
+(defun ff/worktime--prune (year)
+  "Delete generated headings of YEAR before its OPENING_DATE.
+These are holiday or empty days and then empty weeks ending before that
+date, see `ff/worktime--generated-p'.  Return non-nil if any was deleted."
+  (when-let* ((ypos (ff/worktime--find-year year)))
+    (let ((start (ff/worktime--year-start year))
+          deleted)
+      (dolist (pass '(day week))
+        (let (doomed)
+          (save-excursion
+            (goto-char (ff/worktime--after-heading (ff/worktime--find-year year)))
+            (let ((end (ff/worktime--subtree-end (ff/worktime--find-year year)))
+                  (re (if (eq pass 'day) "^\\*\\*\\* " "^\\*\\* ")))
+              (while (re-search-forward re end t)
+                (beginning-of-line)
+                (let ((last (if (eq pass 'day)
+                                (ff/worktime--day-key)
+                              (when-let* ((ws (org-entry-get nil "WEEK_START")))
+                                (ff/worktime--add-days ws 6)))))
+                  (when (and last (string< last start) (ff/worktime--generated-p pass))
+                    (push (cons (point-marker) (copy-marker (ff/worktime--subtree-end (point))))
+                          doomed)))
+                (forward-line 1))))
+          ;; DOOMED is in reverse buffer order, so deleting keeps the rest valid.
+          (pcase-dolist (`(,beg . ,end) doomed)
+            (delete-region beg end)
+            (set-marker beg nil)
+            (set-marker end nil)
+            (setq deleted t))))
+      deleted)))
 
 ;; -------------------------------------------------------------------
 ;; Report refresh
@@ -567,6 +643,93 @@ TARGET is the daily target in minutes, TODAY the current date."
                            (and v (not (eql v 0)))))
              infos))
 
+;; -------------------------------------------------------------------
+;; Opening balance
+;; -------------------------------------------------------------------
+(defun ff/worktime--parse-balance (s year)
+  "Return the signed H:MM balance S of YEAR in minutes."
+  (if (and (stringp s)
+           (string-match "\\`[ \t]*\\([+-]?\\)\\([0-9]+\\):\\([0-5][0-9]\\)[ \t]*\\'" s))
+      (* (if (equal (match-string 1 s) "-") -1 1)
+         (+ (* 60 (string-to-number (match-string 2 s)))
+            (string-to-number (match-string 3 s))))
+    (user-error "Invalid OPENING_BALANCE %S of %d, expected a signed H:MM like +10:46"
+                s year)))
+
+(defun ff/worktime--year-start (year)
+  "Return the first date of YEAR covered by the reports.
+This is the OPENING_DATE property of the year heading, or 1 January."
+  (let ((d (when-let* ((ypos (ff/worktime--find-year year)))
+             (org-entry-get ypos "OPENING_DATE"))))
+    (if (null d)
+        (format "%d-01-01" year)
+      (setq d (string-trim d))
+      (unless (and (string-match-p "\\`[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\'" d)
+                   (equal (ff/worktime--add-days d 0) d)
+                   (= (ff/worktime--year d) year))
+        (user-error "Invalid OPENING_DATE %S of %d, expected a YYYY-MM-DD date in that year"
+                    d year))
+      d)))
+
+(defun ff/worktime--previous-year (year)
+  "Return the latest year before YEAR that has a heading, or nil."
+  (save-excursion
+    (goto-char (point-min))
+    (let (best)
+      (while (re-search-forward "^\\* \\([0-9]\\{4\\}\\)[ \t]*$" nil t)
+        (let ((y (string-to-number (match-string 1))))
+          (when (and (< y year) (or (null best) (> y best)))
+            (setq best y))))
+      best)))
+
+(defun ff/worktime--year-days (year)
+  "Return the scanned day headings of YEAR with their clocked minutes."
+  (let ((ypos (ff/worktime--find-year year)))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (narrow-to-region ypos (ff/worktime--subtree-end ypos))
+        (org-clock-sum)
+        (ff/worktime--scan (point-min) (point-max))))))
+
+(defun ff/worktime--infos (days from to target)
+  "Return the infos of the relevant days from FROM to TO using scanned DAYS.
+TARGET is the daily target in minutes."
+  (let ((today (ff/worktime--today))
+        (date from)
+        infos)
+    (while (not (string> date to))
+      (let ((data (gethash date days)))
+        (when (ff/worktime--relevant-p date data)
+          (push (ff/worktime--day-info date data target today) infos)))
+      (setq date (ff/worktime--add-days date 1)))
+    (nreverse infos)))
+
+(defun ff/worktime--closing (year)
+  "Return the balance of YEAR at its end in minutes, including its opening."
+  (+ (car (ff/worktime--opening year))
+     (ff/worktime--sum (ff/worktime--infos (ff/worktime--year-days year)
+                                           (ff/worktime--year-start year)
+                                           (format "%d-12-31" year)
+                                           (ff/worktime--target year))
+                       :balance)))
+
+(defun ff/worktime--opening (year)
+  "Return (MINUTES . LABEL), the opening balance of YEAR.
+It is the OPENING_BALANCE property of the year heading, else the
+closing balance of the previous year with a heading, else 0 with LABEL
+nil."
+  (let ((s (when-let* ((ypos (ff/worktime--find-year year)))
+             (org-entry-get ypos "OPENING_BALANCE"))))
+    (if s
+        (cons (ff/worktime--parse-balance s year)
+              (concat "Opening "
+                      (ff/worktime--format (ff/worktime--time (ff/worktime--year-start year))
+                                           "%d.%m.")))
+      (if-let* ((prev (ff/worktime--previous-year year)))
+          (cons (ff/worktime--closing prev) (format "Carried over from %d" prev))
+        (cons 0 nil)))))
+
 (defun ff/worktime--insert-table (rows)
   "Insert ROWS (lists of strings or `hline') as an aligned Org table."
   (let ((start (point)))
@@ -577,68 +740,84 @@ TARGET is the daily target in minutes, TODAY the current date."
               "\n"))
     (save-excursion (goto-char start) (org-table-align))))
 
-(defun ff/worktime--balance-table (infos)
-  "Insert the total/target/balance table for INFOS."
+(defun ff/worktime--balance-table (infos overall)
+  "Insert the total/target/balance table for INFOS.
+OVERALL is the balance in minutes including the opening balance."
   (let ((total (+ (ff/worktime--sum infos :work)
                   (ff/worktime--sum infos :vacation)
                   (ff/worktime--sum infos :holiday)))
         (target (ff/worktime--sum infos :target)))
     (ff/worktime--insert-table
-     `(("Total" "Target" "Balance" "Missing")
+     `(("Total" "Target" "Balance" "Overall" "Missing")
        hline
        (,(ff/worktime--hm total) ,(ff/worktime--hm target)
         ,(ff/worktime--hm (- total target) t)
+        ,(ff/worktime--hm overall t)
         ,(number-to-string (ff/worktime--count infos :missing)))))))
 
 (defun ff/worktime--week-report (hpos days)
   "Insert the report of the week heading at HPOS using scanned DAYS."
   (let* ((start (or (org-entry-get hpos "WEEK_START")
                     (user-error "Week heading without WEEK_START property")))
+         (end (ff/worktime--add-days start 6))
          (year (save-excursion
                  (goto-char hpos)
                  (org-up-heading-safe)
                  (string-to-number (org-get-heading t t t t))))
+         (ystart (ff/worktime--year-start year))
          (target (ff/worktime--target year))
          (today (ff/worktime--today))
          infos)
-    (dotimes (i 7)
-      (let* ((date (ff/worktime--add-days start i))
-             (data (gethash date days)))
-        (when (and (= (ff/worktime--year date) year)
-                   (ff/worktime--relevant-p date data))
-          (push (ff/worktime--day-info date data target today) infos))))
-    (setq infos (nreverse infos))
-    (ff/worktime--insert-table
-     (append
-      '(("Day" "Clocked" "Break" "Work" "Vacation" "Holidays" "Balance" "Status") hline)
-      (mapcar (lambda (i)
-                (let ((date (plist-get i :date)))
-                  (list (concat date " " (ff/worktime--format (ff/worktime--time date) "%a"))
-                        (ff/worktime--hm (plist-get i :clocked))
-                        (if (> (plist-get i :clocked) 0)
-                            (format "%d:%02d" (/ (plist-get i :break) 60)
-                                    (% (plist-get i :break) 60))
-                          "")
-                        (ff/worktime--hm (plist-get i :work))
-                        (ff/worktime--hm (plist-get i :vacation))
-                        (ff/worktime--hm (plist-get i :holiday))
-                        (if (and (zerop (plist-get i :target))
-                                 (zerop (plist-get i :balance)))
-                            ""
-                          (ff/worktime--hm (plist-get i :balance) t))
-                        (plist-get i :status))))
-              infos)
-      `(hline
-        ("Total"
-         ,(ff/worktime--hm (ff/worktime--sum infos :clocked))
-         ,(ff/worktime--hm (ff/worktime--sum infos :break))
-         ,(ff/worktime--hm (ff/worktime--sum infos :work))
-         ,(ff/worktime--hm (ff/worktime--sum infos :vacation))
-         ,(ff/worktime--hm (ff/worktime--sum infos :holiday))
-         ,(ff/worktime--hm (ff/worktime--sum infos :balance) t)
-         ""))))
-    (insert "\n")
-    (ff/worktime--balance-table infos)))
+    (if (string< end ystart)
+        (insert (format "Before the opening balance of %s.\n"
+                        (ff/worktime--format (ff/worktime--time ystart) "%d.%m.%Y")))
+      (dotimes (i 7)
+        (let* ((date (ff/worktime--add-days start i))
+               (data (gethash date days)))
+          (when (and (= (ff/worktime--year date) year)
+                     (not (string< date ystart))
+                     (ff/worktime--relevant-p date data))
+            (push (ff/worktime--day-info date data target today) infos))))
+      (setq infos (nreverse infos))
+      (ff/worktime--insert-table
+       (append
+        '(("Day" "Clocked" "Break" "Work" "Vacation" "Holidays" "Balance" "Status") hline)
+        (mapcar (lambda (i)
+                  (let ((date (plist-get i :date)))
+                    (list (concat date " " (ff/worktime--format (ff/worktime--time date) "%a"))
+                          (ff/worktime--hm (plist-get i :clocked))
+                          (if (> (plist-get i :clocked) 0)
+                              (format "%d:%02d" (/ (plist-get i :break) 60)
+                                      (% (plist-get i :break) 60))
+                            "")
+                          (ff/worktime--hm (plist-get i :work))
+                          (ff/worktime--hm (plist-get i :vacation))
+                          (ff/worktime--hm (plist-get i :holiday))
+                          (if (and (zerop (plist-get i :target))
+                                   (zerop (plist-get i :balance)))
+                              ""
+                            (ff/worktime--hm (plist-get i :balance) t))
+                          (plist-get i :status))))
+                infos)
+        `(hline
+          ("Total"
+           ,(ff/worktime--hm (ff/worktime--sum infos :clocked))
+           ,(ff/worktime--hm (ff/worktime--sum infos :break))
+           ,(ff/worktime--hm (ff/worktime--sum infos :work))
+           ,(ff/worktime--hm (ff/worktime--sum infos :vacation))
+           ,(ff/worktime--hm (ff/worktime--sum infos :holiday))
+           ,(ff/worktime--hm (ff/worktime--sum infos :balance) t)
+           ""))))
+      (insert "\n")
+      (ff/worktime--balance-table
+       infos
+       (+ (car (ff/worktime--opening year))
+          (ff/worktime--sum (ff/worktime--infos (ff/worktime--year-days year) ystart
+                                                (if (= (ff/worktime--year end) year)
+                                                    end
+                                                  (format "%d-12-31" year))
+                                                target)
+                            :balance))))))
 
 (defun ff/worktime--year-report (hpos days)
   "Insert the report of the year heading at HPOS using scanned DAYS."
@@ -647,7 +826,9 @@ TARGET is the daily target in minutes, TODAY the current date."
                                    (org-get-heading t t t t))))
          (target (ff/worktime--target year))
          (today (ff/worktime--today))
-         (date (format "%d-01-01" year))
+         (date (ff/worktime--year-start year))
+         (opening (ff/worktime--opening year))
+         (running (car opening))
          (months (make-vector 13 nil))
          rows all)
     (while (= (ff/worktime--year date) year)
@@ -659,17 +840,23 @@ TARGET is the daily target in minutes, TODAY the current date."
               (aset months m (cons info (aref months m))))
             (push info all))))
       (setq date (ff/worktime--add-days date 1)))
+    (when (cdr opening)
+      (push (list (cdr opening) "" "" "" "" ""
+                  (ff/worktime--hm running t) (ff/worktime--hm running t) "")
+            rows))
     (dotimes (i 12)
       (when-let* ((infos (aref months (1+ i))))
-        (let ((work (ff/worktime--sum infos :work))
-              (vac (ff/worktime--sum infos :vacation))
-              (hol (ff/worktime--sum infos :holiday))
-              (tgt (ff/worktime--sum infos :target)))
+        (let* ((work (ff/worktime--sum infos :work))
+               (vac (ff/worktime--sum infos :vacation))
+               (hol (ff/worktime--sum infos :holiday))
+               (tgt (ff/worktime--sum infos :target))
+               (bal (- (+ work vac hol) tgt)))
+          (setq running (+ running bal))
           (push (list (ff/worktime--format
                        (ff/worktime--time (format "%d-%02d-01" year (1+ i))) "%B")
                       (ff/worktime--hm work) (ff/worktime--hm vac) (ff/worktime--hm hol)
                       (ff/worktime--hm (+ work vac hol)) (ff/worktime--hm tgt)
-                      (ff/worktime--hm (- (+ work vac hol) tgt) t)
+                      (ff/worktime--hm bal t) (ff/worktime--hm running t)
                       (number-to-string (ff/worktime--count infos :missing)))
                 rows))))
     (let* ((work (ff/worktime--sum all :work))
@@ -678,13 +865,14 @@ TARGET is the daily target in minutes, TODAY the current date."
            (tgt (ff/worktime--sum all :target)))
       (ff/worktime--insert-table
        (append
-        '(("Month" "Work" "Vacation" "Holidays" "Total" "Target" "Balance" "Missing")
+        '(("Month" "Work" "Vacation" "Holidays" "Total" "Target" "Balance" "Running" "Missing")
           hline)
         (nreverse rows)
         `(hline
           ("Total" ,(ff/worktime--hm work) ,(ff/worktime--hm vac) ,(ff/worktime--hm hol)
            ,(ff/worktime--hm (+ work vac hol)) ,(ff/worktime--hm tgt)
-           ,(ff/worktime--hm (- (+ work vac hol) tgt) t)
+           ,(ff/worktime--hm (+ (car opening) (- (+ work vac hol) tgt)) t)
+           ""
            ,(number-to-string (ff/worktime--count all :missing))))))
       (insert "\n")
       (ff/worktime--insert-table
@@ -715,10 +903,12 @@ report (`year' or `week')."
                    (ff/worktime--scan hpos (ff/worktime--subtree-end hpos)))))
       (maphash (lambda (d p) (puthash d (plist-put p :minutes (gethash d minutes 0)) days))
                days)
-      (pcase (plist-get params :worktime)
-        ('week (ff/worktime--week-report hpos days))
-        ('year (ff/worktime--year-report hpos days))
-        (kind (user-error "Unknown :worktime report %S" kind))))))
+      (save-restriction
+        (widen)
+        (pcase (plist-get params :worktime)
+          ('week (ff/worktime--week-report hpos days))
+          ('year (ff/worktime--year-report hpos days))
+          (kind (user-error "Unknown :worktime report %S" kind)))))))
 
 ;; -------------------------------------------------------------------
 ;; Booking checks
@@ -1038,10 +1228,46 @@ Interactively, DATE is checked before the name is read."
     (ff/worktime--update-all)
     (save-buffer)))
 
+(defun ff/worktime-set-opening (year date balance)
+  "Set the opening DATE and BALANCE of YEAR.
+Days of YEAR before DATE are left out of the reports, and generated
+headings before it are deleted.  BALANCE is a signed H:MM such as
+\"+10:46\"; if it is empty, the closing balance of the previous year is
+carried over."
+  (interactive
+   (let* ((year (read-number "Year: " (ff/worktime--year (ff/worktime--today))))
+          (date (org-read-date nil nil nil "Opening date: "
+                               (ff/worktime--time (format "%d-01-01" year)))))
+     (unless (= (ff/worktime--year date) year)
+       (user-error "%s is not in %d" date year))
+     (let ((balance (read-string "Opening balance (signed H:MM, empty to carry over): ")))
+       (unless (string-empty-p (string-trim balance))
+         (ff/worktime--parse-balance balance year))
+       (list year date balance))))
+  (unless (= (ff/worktime--year date) year)
+    (user-error "%s is not in %d" date year))
+  (let ((minutes (unless (string-empty-p (string-trim balance))
+                   (ff/worktime--parse-balance balance year))))
+    (ff/worktime--with-file
+      (let* ((new (not (ff/worktime--find-year year)))
+             (ypos (ff/worktime--goto-year year t)))
+        (if (equal date (format "%d-01-01" year))
+            (org-entry-delete ypos "OPENING_DATE")
+          (org-entry-put ypos "OPENING_DATE" date))
+        (if minutes
+            (org-entry-put ypos "OPENING_BALANCE" (ff/worktime--hm minutes t))
+          (org-entry-delete ypos "OPENING_BALANCE"))
+        (when new (ff/worktime--import-holidays-1 year)))
+      (ff/worktime--prune year)
+      (ff/worktime--ensure-weeks year t)
+      (ff/worktime--update-all)
+      (save-buffer))))
+
 (defun ff/worktime-update-reports ()
   "Update all reports in the worktime file.
-Missing weeks of all years up to today are created first and the weeks
-are sorted with the newest on top."
+Generated headings before the OPENING_DATE of a year are deleted, the
+missing weeks of all years up to today are created and the weeks are
+sorted with the newest on top."
   (interactive)
   (ff/worktime--with-file
     (let ((this-year (ff/worktime--year (ff/worktime--today)))
@@ -1051,6 +1277,7 @@ are sorted with the newest on top."
         (while (re-search-forward "^\\* \\([0-9]\\{4\\}\\)[ \t]*$" nil t)
           (push (string-to-number (match-string 1)) years)))
       (dolist (y years)
+        (ff/worktime--prune y)
         (when (<= y this-year)
           (ff/worktime--ensure-weeks y t))
         (ff/worktime--sort-weeks y)))
@@ -1098,7 +1325,7 @@ Uses the current year unless called with a prefix argument."
         (org-clock-sum)
         (let ((days (ff/worktime--scan ypos (ff/worktime--subtree-end ypos)))
               (target (ff/worktime--target year))
-              (date (format "%d-01-01" year)))
+              (date (ff/worktime--year-start year)))
           (while (and (= (ff/worktime--year date) year) (string< date today))
             (let* ((data (gethash date days))
                    (info (ff/worktime--day-info date data target today))
@@ -1137,6 +1364,7 @@ Uses the current year unless called with a prefix argument."
   "v" #'ff/worktime-add-vacation
   "h" #'ff/worktime-add-holiday
   "H" #'ff/worktime-import-holidays
+  "O" #'ff/worktime-set-opening
   "m" #'ff/worktime-list-missing
   "r" #'ff/worktime-update-reports
   "u" #'ff/worktime-update-section
