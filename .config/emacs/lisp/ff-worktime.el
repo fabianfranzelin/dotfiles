@@ -262,8 +262,8 @@ missing weeks of the current year up to today."
     (unless (file-exists-p file)
       (make-directory (file-name-directory file) t)
       (with-temp-file file
-        (insert "#+TITLE: Worktime\n\n"))
-      (message "Created worktime file %s" file))
+        (insert "#+TITLE: Clocking\n\n"))
+      (message "Created clocking file %s" file))
     (let ((buf (find-file-noselect file)))
       (with-current-buffer buf
         (unless (derived-mode-p 'org-mode) (org-mode))
