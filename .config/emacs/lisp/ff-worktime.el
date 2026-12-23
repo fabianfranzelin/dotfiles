@@ -11,7 +11,7 @@
 ;; Every day with clocked time gets a break of `ff/worktime-break'
 ;; subtracted, unless its BREAK property says otherwise.  Days tagged
 ;; :holiday: or :vacation: are credited with the daily target of the
-;; year (`ff/worktime-daily-target').  Vacation on a holiday or a
+;; year (DAILY_TARGET property).  Vacation on a holiday or a
 ;; weekend is not counted.  Vacation on `ff/worktime-half-vacation-days'
 ;; (24 and 31 December) counts as half a vacation day each, and booking
 ;; one of them books the others of that year too.  The reports are
@@ -24,6 +24,14 @@
 ;; offset of the year's balance.  Without OPENING_BALANCE, the closing
 ;; balance of the previous year is carried over.  Set both with
 ;; `ff/worktime-set-opening'.
+;;
+;; The year heading also carries DAILY_TARGET (H:MM or hours) and
+;; VACATION_ENTITLEMENT (days per year).  A year without them uses the
+;; values of the latest earlier year; new year headings get them copied.
+;; OPENING_VACATION (days, e.g. 12.5) is the number of vacation days left
+;; on the opening date.  Without it, the days left at the end of the
+;; previous year plus the entitlement of the year are available.  Booking
+;; more vacation than is left is rejected.
 
 ;;; Code:
 (require 'cl-lib)
@@ -47,13 +55,6 @@
 A relative file name is resolved against the current `org-directory',
 so the file follows `ff/org-switch-directory'."
   :type 'file)
-
-(defcustom ff/worktime-daily-target '((2026 . 7)
-                                      (2027 . 7))
-  "Alist mapping a year to the daily target working time.
-The value is either a number of hours or an \"H:MM\" string.  Holidays
-and vacation days are credited with this amount."
-  :type '(alist :key-type integer :value-type (choice number string)))
 
 (defcustom ff/worktime-break "0:45"
   "Break subtracted from every day with clocked time.
@@ -120,13 +121,25 @@ on one of these days books all of them in the same year."
   "Return the Monday of the ISO week containing DATE."
   (ff/worktime--add-days date (- 1 (ff/worktime--weekday date))))
 
+(defun ff/worktime--year-prop (year prop)
+  "Return PROP of the heading of YEAR, else of the latest earlier year with it."
+  (let ((y year) v)
+    (while (and y (not v))
+      (setq v (when-let* ((pos (ff/worktime--find-year y)))
+                (org-entry-get pos prop)))
+      (unless v (setq y (ff/worktime--previous-year y))))
+    (and v (string-trim v))))
+
 (defun ff/worktime--target (year)
-  "Return the daily target of YEAR in minutes."
-  (let ((v (alist-get year ff/worktime-daily-target)))
-    (cond ((numberp v) (round (* 60 v)))
-          ((stringp v) (round (org-duration-to-minutes v)))
-          (t (user-error "No daily target for %d in `ff/worktime-daily-target'"
-                         year)))))
+  "Return the daily target of YEAR in minutes (DAILY_TARGET property)."
+  (let ((v (ff/worktime--year-prop year "DAILY_TARGET")))
+    (cond ((null v)
+           (user-error "No DAILY_TARGET for %d or an earlier year" year))
+          ((string-match-p "\\`[0-9]+\\(?:\\.[0-9]+\\)?\\'" v)
+           (round (* 60 (string-to-number v))))
+          ((org-duration-p v) (round (org-duration-to-minutes v)))
+          (t (user-error "Invalid DAILY_TARGET %S of %d, expected H:MM or hours"
+                         v year)))))
 
 (defun ff/worktime--hm (minutes &optional signed)
   "Format MINUTES as H:MM.  Zero is blank unless SIGNED, which adds a sign."
@@ -359,6 +372,10 @@ A new heading gets the public holidays of YEAR unless NO-IMPORT."
                (point-min) (point-max) 1 key #'ff/worktime--year-key
                (concat "* " key "\n" (ff/worktime--block 'year 'tree))
                t)))
+    (when (cdr res)
+      (dolist (prop '("DAILY_TARGET" "VACATION_ENTITLEMENT"))
+        (when-let* ((v (ff/worktime--year-prop year prop)))
+          (org-entry-put (car res) prop v))))
     (if (or (not (cdr res)) no-import)
         (goto-char (car res))
       (ff/worktime--import-holidays-1 year)
@@ -430,7 +447,7 @@ a daily target).  Return non-nil if a week was created."
         (unless (ff/worktime--find-week year (ff/worktime--week-start date))
           (push (copy-marker (ff/worktime--goto-week date) t) created))
         (setq date (ff/worktime--add-days (ff/worktime--week-start date) 7)))
-      (when (and created (not no-update) (alist-get year ff/worktime-daily-target))
+      (when (and created (not no-update) (ignore-errors (ff/worktime--target year)))
         (dolist (m created) (ff/worktime--update-block-at m))
         (ff/worktime--update-block-at (ff/worktime--find-year year))))
     (dolist (m created) (set-marker m nil))
@@ -730,6 +747,91 @@ nil."
           (cons (ff/worktime--closing prev) (format "Carried over from %d" prev))
         (cons 0 nil)))))
 
+;; -------------------------------------------------------------------
+;; Vacation balance
+;; -------------------------------------------------------------------
+(defun ff/worktime--parse-days (s prop year)
+  "Return the number of days S of property PROP of YEAR."
+  (if (and (stringp s)
+           (string-match "\\`[ \t]*\\([0-9]+\\(?:\\.[05]\\)?\\)[ \t]*\\'" s))
+      (string-to-number (match-string 1 s))
+    (user-error "Invalid %s %S of %d, expected a number of days like 12 or 12.5"
+                prop s year)))
+
+(defun ff/worktime--entitlement (year)
+  "Return the vacation days per year of YEAR (VACATION_ENTITLEMENT)."
+  (if-let* ((v (ff/worktime--year-prop year "VACATION_ENTITLEMENT")))
+      (ff/worktime--parse-days v "VACATION_ENTITLEMENT" year)
+    (user-error "No VACATION_ENTITLEMENT for %d or an earlier year" year)))
+
+(defun ff/worktime--opening-vacation-set-p (year)
+  "Return the OPENING_VACATION property of YEAR, or nil."
+  (when-let* ((ypos (ff/worktime--find-year year)))
+    (org-entry-get ypos "OPENING_VACATION")))
+
+(defun ff/worktime--vacation-opening (year)
+  "Return the vacation days available in YEAR as a list of (LABEL . DAYS).
+This is OPENING_VACATION, else the days left at the end of the previous
+year with a heading plus the entitlement of YEAR."
+  (if-let* ((s (ff/worktime--opening-vacation-set-p year)))
+      (list (cons (concat "Opening "
+                          (ff/worktime--format
+                           (ff/worktime--time (ff/worktime--year-start year)) "%d.%m."))
+                  (ff/worktime--parse-days s "OPENING_VACATION" year)))
+    (let ((ent (cons (format "Entitlement %d" year) (ff/worktime--entitlement year))))
+      (if-let* ((prev (ff/worktime--previous-year year)))
+          (list (cons (format "Carried over from %d" prev) (ff/worktime--vacation-left prev))
+                ent)
+        (list ent)))))
+
+(defun ff/worktime--vacation-used (year)
+  "Return (TAKEN . BOOKED), the vacation days of YEAR until and after today."
+  (let ((today (ff/worktime--today))
+        (days (if-let* ((ypos (ff/worktime--find-year year)))
+                  (ff/worktime--scan ypos (ff/worktime--subtree-end ypos))
+                (make-hash-table :test #'equal)))
+        (taken 0)
+        (booked 0))
+    (dolist (i (ff/worktime--infos days (ff/worktime--year-start year)
+                                   (format "%d-12-31" year) 0))
+      (let ((d (plist-get i :vacation-days)))
+        (if (string> (plist-get i :date) today)
+            (setq booked (+ booked d))
+          (setq taken (+ taken d)))))
+    (cons taken booked)))
+
+(defun ff/worktime--vacation-left (year)
+  "Return the vacation days of YEAR left after all booked vacation."
+  (let ((used (ff/worktime--vacation-used year)))
+    (- (apply #'+ (mapcar #'cdr (ff/worktime--vacation-opening year)))
+       (car used) (cdr used))))
+
+(defun ff/worktime--check-vacation-left (dates what)
+  "Reject the booking WHAT of vacation on DATES if too few days are left.
+Booking in a year also reduces the days carried over into later years."
+  (when dates
+    (let ((need (make-hash-table))
+          (first (ff/worktime--year (car dates)))
+          (carry 0)
+          years reasons)
+      (dolist (d dates)
+        (let ((y (ff/worktime--year d)))
+          (setq first (min first y))
+          (puthash y (+ (gethash y need 0) (ff/worktime--vacation-share d)) need)))
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^\\* \\([0-9]\\{4\\}\\)[ \t]*$" nil t)
+          (push (string-to-number (match-string 1)) years)))
+      (maphash (lambda (y _) (push y years)) need)
+      (dolist (y (sort (delete-dups (seq-filter (lambda (y) (>= y first)) years)) #'<))
+        (when (ff/worktime--opening-vacation-set-p y) (setq carry 0))
+        (setq carry (+ carry (gethash y need 0)))
+        (when (> carry 0)
+          (let ((left (- (ff/worktime--vacation-left y) carry)))
+            (when (< left 0)
+              (push (format "%d would have %g vacation day(s) left" y left) reasons)))))
+      (when reasons (ff/worktime--reject what (nreverse reasons))))))
+
 (defun ff/worktime--insert-table (rows)
   "Insert ROWS (lists of strings or `hline') as an aligned Org table."
   (let ((start (point)))
@@ -882,7 +984,18 @@ OVERALL is the balance in minutes including the opening balance."
          ("Vacation" ,(format "%g" (ff/worktime--sum all :vacation-days)) ,(ff/worktime--hm vac))
          ("Public holidays" ,(number-to-string (ff/worktime--count all :holiday)) ,(ff/worktime--hm hol))
          hline
-         ("Total" "" ,(ff/worktime--hm (+ work vac hol))))))))
+         ("Total" "" ,(ff/worktime--hm (+ work vac hol)))))
+      (let* ((vopen (ff/worktime--vacation-opening year))
+             (used (ff/worktime--vacation-used year))
+             (left (- (apply #'+ (mapcar #'cdr vopen)) (car used) (cdr used))))
+        (insert "\n")
+        (ff/worktime--insert-table
+         (append '(("Vacation" "Days") hline)
+                 (mapcar (lambda (o) (list (car o) (format "%g" (cdr o)))) vopen)
+                 `(("Taken" ,(format "%g" (car used)))
+                   ("Booked" ,(format "%g" (cdr used)))
+                   hline
+                   ("Left" ,(format "%g" left)))))))))
 
 (defun ff/worktime-clocktable-formatter (ipos tables params)
   "Clocktable formatter writing worktime reports at IPOS.
@@ -1040,11 +1153,11 @@ range or DATE is a vacation day.  NO-RUNNING ignores the running clock."
 Rejected on a vacation day and if it would overlap a booked clock range."
   (interactive)
   (let ((date (ff/worktime--today)))
-    (ff/worktime--target (ff/worktime--year date))
     (with-current-buffer (ff/worktime--ensure-file)
       (let ((inhibit-read-only t))
         (save-restriction
           (widen)
+          (ff/worktime--target (ff/worktime--year date))
           ;; With `org-clock-in-resume', an open clock is resumed from its start.
           (let* ((open (ff/worktime--open-clock-start date))
                  (start (or open (current-time))))
@@ -1171,6 +1284,7 @@ one of them already has clocked time."
     (when conflicts
       (ff/worktime--reject what (list (concat "clocked time on "
                                               (string-join (nreverse conflicts) ", ")))))
+    (ff/worktime--check-vacation-left book what)
     (nreverse book)))
 
 (defun ff/worktime-add-vacation (from to)
@@ -1228,12 +1342,14 @@ Interactively, DATE is checked before the name is read."
     (ff/worktime--update-all)
     (save-buffer)))
 
-(defun ff/worktime-set-opening (year date balance)
-  "Set the opening DATE and BALANCE of YEAR.
+(defun ff/worktime-set-opening (year date balance &optional vacation)
+  "Set the opening DATE, BALANCE and VACATION days left of YEAR.
 Days of YEAR before DATE are left out of the reports, and generated
 headings before it are deleted.  BALANCE is a signed H:MM such as
 \"+10:46\"; if it is empty, the closing balance of the previous year is
-carried over."
+carried over.  VACATION is a number of days such as \"12.5\"; if it is
+nil or empty, the days left in the previous year plus the entitlement
+are available."
   (interactive
    (let* ((year (read-number "Year: " (ff/worktime--year (ff/worktime--today))))
           (date (org-read-date nil nil nil "Opening date: "
@@ -1243,11 +1359,16 @@ carried over."
      (let ((balance (read-string "Opening balance (signed H:MM, empty to carry over): ")))
        (unless (string-empty-p (string-trim balance))
          (ff/worktime--parse-balance balance year))
-       (list year date balance))))
+       (let ((vacation (read-string "Vacation days left (empty to carry over): ")))
+         (unless (string-empty-p (string-trim vacation))
+           (ff/worktime--parse-days vacation "OPENING_VACATION" year))
+         (list year date balance vacation)))))
   (unless (= (ff/worktime--year date) year)
     (user-error "%s is not in %d" date year))
   (let ((minutes (unless (string-empty-p (string-trim balance))
-                   (ff/worktime--parse-balance balance year))))
+                   (ff/worktime--parse-balance balance year)))
+        (days (when (and vacation (not (string-empty-p (string-trim vacation))))
+                (ff/worktime--parse-days vacation "OPENING_VACATION" year))))
     (ff/worktime--with-file
       (let* ((new (not (ff/worktime--find-year year)))
              (ypos (ff/worktime--goto-year year t)))
@@ -1257,6 +1378,9 @@ carried over."
         (if minutes
             (org-entry-put ypos "OPENING_BALANCE" (ff/worktime--hm minutes t))
           (org-entry-delete ypos "OPENING_BALANCE"))
+        (if days
+            (org-entry-put ypos "OPENING_VACATION" (format "%g" days))
+          (org-entry-delete ypos "OPENING_VACATION"))
         (when new (ff/worktime--import-holidays-1 year)))
       (ff/worktime--prune year)
       (ff/worktime--ensure-weeks year t)
