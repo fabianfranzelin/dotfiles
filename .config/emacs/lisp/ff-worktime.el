@@ -8,8 +8,8 @@
 ;;
 ;; Years and weeks are sorted with the newest on top, days ascending.
 ;;
-;; Every day with clocked time gets a break of `ff/worktime-break'
-;; subtracted, unless its BREAK property says otherwise.  Days tagged
+;; Every day with clocked time gets the break of the year (DAILY_BREAK
+;; property) subtracted, unless its BREAK property says otherwise.  Days tagged
 ;; :holiday: or :vacation: are credited with the daily target of the
 ;; year (DAILY_TARGET property).  Vacation on a holiday or a
 ;; weekend is not counted.  Vacation on `ff/worktime-half-vacation-days'
@@ -25,13 +25,17 @@
 ;; balance of the previous year is carried over.  Set both with
 ;; `ff/worktime-set-opening'.
 ;;
-;; The year heading also carries DAILY_TARGET (H:MM or hours) and
-;; VACATION_ENTITLEMENT (days per year).  A year without them uses the
+;; The year heading also carries DAILY_TARGET and DAILY_BREAK (H:MM or
+;; hours) and VACATION_ENTITLEMENT (days per year).  A year without them uses the
 ;; values of the latest earlier year; new year headings get them copied.
 ;; OPENING_VACATION (days, e.g. 12.5) is the number of vacation days left
 ;; on the opening date.  Without it, the days left at the end of the
 ;; previous year plus the entitlement of the year are available.  Booking
 ;; more vacation than is left is rejected.
+;;
+;; The public holidays come from `ff/worktime-holiday-regions', selected
+;; by the HOLIDAY_REGION property (e.g. DE-BW) in the property drawer at
+;; the top of the file.  A year heading may override it.
 
 ;;; Code:
 (require 'cl-lib)
@@ -56,26 +60,25 @@ A relative file name is resolved against the current `org-directory',
 so the file follows `ff/org-switch-directory'."
   :type 'file)
 
-(defcustom ff/worktime-break "0:45"
-  "Break subtracted from every day with clocked time.
-Override it per day with the BREAK property."
-  :type 'string)
-
-(defcustom ff/worktime-holidays
-  '((holiday-fixed 1 1 "Neujahr")
-    (holiday-fixed 1 6 "Heilige Drei Könige")
-    (holiday-easter-etc -2 "Karfreitag")
-    (holiday-easter-etc 1 "Ostermontag")
-    (holiday-fixed 5 1 "Tag der Arbeit")
-    (holiday-easter-etc 39 "Christi Himmelfahrt")
-    (holiday-easter-etc 50 "Pfingstmontag")
-    (holiday-easter-etc 60 "Fronleichnam")
-    (holiday-fixed 10 3 "Tag der Deutschen Einheit")
-    (holiday-fixed 11 1 "Allerheiligen")
-    (holiday-fixed 12 25 "1. Weihnachtstag")
-    (holiday-fixed 12 26 "2. Weihnachtstag"))
-  "Public holidays (Baden-Württemberg) in `calendar-holidays' format."
-  :type 'sexp)
+(defcustom ff/worktime-holiday-regions
+  '(("DE-BW"
+     (holiday-fixed 1 1 "Neujahr")
+     (holiday-fixed 1 6 "Heilige Drei Könige")
+     (holiday-easter-etc -2 "Karfreitag")
+     (holiday-easter-etc 1 "Ostermontag")
+     (holiday-fixed 5 1 "Tag der Arbeit")
+     (holiday-easter-etc 39 "Christi Himmelfahrt")
+     (holiday-easter-etc 50 "Pfingstmontag")
+     (holiday-easter-etc 60 "Fronleichnam")
+     (holiday-fixed 10 3 "Tag der Deutschen Einheit")
+     (holiday-fixed 11 1 "Allerheiligen")
+     (holiday-fixed 12 25 "1. Weihnachtstag")
+     (holiday-fixed 12 26 "2. Weihnachtstag")))
+  "Public holidays per region, an alist (REGION . HOLIDAYS).
+REGION is an ISO 3166-2 code such as \"DE-BW\", selected by the
+HOLIDAY_REGION property of the worktime file or a year heading.
+HOLIDAYS are in `calendar-holidays' format."
+  :type '(alist :key-type string :value-type sexp))
 
 (defcustom ff/worktime-half-vacation-days '((12 . 24) (12 . 31))
   "Days, as (MONTH . DAY), on which vacation counts as half a vacation day.
@@ -130,16 +133,24 @@ on one of these days books all of them in the same year."
       (unless v (setq y (ff/worktime--previous-year y))))
     (and v (string-trim v))))
 
-(defun ff/worktime--target (year)
-  "Return the daily target of YEAR in minutes (DAILY_TARGET property)."
-  (let ((v (ff/worktime--year-prop year "DAILY_TARGET")))
+(defun ff/worktime--year-duration (year prop)
+  "Return the duration property PROP of YEAR in minutes, see `--year-prop'."
+  (let ((v (ff/worktime--year-prop year prop)))
     (cond ((null v)
-           (user-error "No DAILY_TARGET for %d or an earlier year" year))
+           (user-error "No %s for %d or an earlier year" prop year))
           ((string-match-p "\\`[0-9]+\\(?:\\.[0-9]+\\)?\\'" v)
            (round (* 60 (string-to-number v))))
           ((org-duration-p v) (round (org-duration-to-minutes v)))
-          (t (user-error "Invalid DAILY_TARGET %S of %d, expected H:MM or hours"
-                         v year)))))
+          (t (user-error "Invalid %s %S of %d, expected H:MM or hours"
+                         prop v year)))))
+
+(defun ff/worktime--target (year)
+  "Return the daily target of YEAR in minutes (DAILY_TARGET property)."
+  (ff/worktime--year-duration year "DAILY_TARGET"))
+
+(defun ff/worktime--break (year)
+  "Return the default daily break of YEAR in minutes (DAILY_BREAK property)."
+  (ff/worktime--year-duration year "DAILY_BREAK"))
 
 (defun ff/worktime--hm (minutes &optional signed)
   "Format MINUTES as H:MM.  Zero is blank unless SIGNED, which adds a sign."
@@ -162,9 +173,26 @@ on one of these days books all of them in the same year."
     (unless (org-duration-p s) (user-error "Invalid duration: %s" s))
     s))
 
+(defun ff/worktime--holiday-region (year)
+  "Return the HOLIDAY_REGION of YEAR.
+It is taken from the year heading, else from the file level."
+  (let ((v (org-entry-get (or (ff/worktime--find-year year) (point-min))
+                          "HOLIDAY_REGION" t)))
+    (unless v
+      (user-error "No HOLIDAY_REGION for %d; set it in the property drawer at the top of %s"
+                  year (ff/worktime--file)))
+    (string-trim v)))
+
+(defun ff/worktime--holiday-defs (year)
+  "Return the holiday definitions of the HOLIDAY_REGION of YEAR."
+  (let ((region (ff/worktime--holiday-region year)))
+    (or (cdr (assoc region ff/worktime-holiday-regions))
+        (user-error "Unknown HOLIDAY_REGION %S of %d, known: %s" region year
+                    (mapconcat #'car ff/worktime-holiday-regions ", ")))))
+
 (defun ff/worktime--holidays (year)
   "Return an alist (DATE . NAME) of the public holidays in YEAR."
-  (let ((calendar-holidays ff/worktime-holidays)
+  (let ((calendar-holidays (ff/worktime--holiday-defs year))
         res)
     (dolist (m '(2 5 8 11))
       (let ((displayed-month m)
@@ -275,7 +303,8 @@ missing weeks of the current year up to today."
     (unless (file-exists-p file)
       (make-directory (file-name-directory file) t)
       (with-temp-file file
-        (insert "#+TITLE: Clocking\n\n"))
+        (insert ":PROPERTIES:\n:HOLIDAY_REGION: " (caar ff/worktime-holiday-regions)
+                "\n:END:\n#+TITLE: Clocking\n\n"))
       (message "Created clocking file %s" file))
     (let ((buf (find-file-noselect file)))
       (with-current-buffer buf
@@ -367,13 +396,16 @@ Return (POSITION . CREATED)."
 (defun ff/worktime--goto-year (year &optional no-import)
   "Go to the heading of YEAR, creating it if needed.
 A new heading gets the public holidays of YEAR unless NO-IMPORT."
+  (unless (ff/worktime--find-year year)
+    ;; Fail before creating the heading, which would then lack its holidays.
+    (ff/worktime--holiday-defs year))
   (let* ((key (number-to-string year))
          (res (ff/worktime--find-child
                (point-min) (point-max) 1 key #'ff/worktime--year-key
                (concat "* " key "\n" (ff/worktime--block 'year 'tree))
                t)))
     (when (cdr res)
-      (dolist (prop '("DAILY_TARGET" "VACATION_ENTITLEMENT"))
+      (dolist (prop '("DAILY_TARGET" "DAILY_BREAK" "VACATION_ENTITLEMENT"))
         (when-let* ((v (ff/worktime--year-prop year prop)))
           (org-entry-put (car res) prop v))))
     (if (or (not (cdr res)) no-import)
@@ -605,15 +637,17 @@ Unlike `org-update-all-dblocks', errors are not swallowed."
         (forward-line 1)))
     days))
 
-(defun ff/worktime--day-info (date data target today)
+(defun ff/worktime--day-info (date data target default-break today)
   "Compute the report values of DATE from its scan DATA.
-TARGET is the daily target in minutes, TODAY the current date."
+TARGET is the daily target and DEFAULT-BREAK the break in minutes used
+unless the day has a BREAK property, TODAY the current date."
   (let* ((tags (plist-get data :tags))
          (clocked (or (plist-get data :minutes) 0))
          (workday (ff/worktime--workday-p date))
          (brk (if (> clocked 0)
-                  (min clocked (round (org-duration-to-minutes
-                                       (or (plist-get data :break) ff/worktime-break))))
+                  (min clocked (if-let* ((b (plist-get data :break)))
+                                   (round (org-duration-to-minutes b))
+                                 default-break))
                 0))
          (holiday (and workday (member "holiday" tags) t))
          (vacation (and workday (not holiday) (member "vacation" tags) t))
@@ -709,16 +743,16 @@ This is the OPENING_DATE property of the year heading, or 1 January."
         (org-clock-sum)
         (ff/worktime--scan (point-min) (point-max))))))
 
-(defun ff/worktime--infos (days from to target)
+(defun ff/worktime--infos (days from to target default-break)
   "Return the infos of the relevant days from FROM to TO using scanned DAYS.
-TARGET is the daily target in minutes."
+TARGET is the daily target, DEFAULT-BREAK the default break in minutes."
   (let ((today (ff/worktime--today))
         (date from)
         infos)
     (while (not (string> date to))
       (let ((data (gethash date days)))
         (when (ff/worktime--relevant-p date data)
-          (push (ff/worktime--day-info date data target today) infos)))
+          (push (ff/worktime--day-info date data target default-break today) infos)))
       (setq date (ff/worktime--add-days date 1)))
     (nreverse infos)))
 
@@ -728,7 +762,8 @@ TARGET is the daily target in minutes."
      (ff/worktime--sum (ff/worktime--infos (ff/worktime--year-days year)
                                            (ff/worktime--year-start year)
                                            (format "%d-12-31" year)
-                                           (ff/worktime--target year))
+                                           (ff/worktime--target year)
+                                           (ff/worktime--break year))
                        :balance)))
 
 (defun ff/worktime--opening (year)
@@ -793,7 +828,7 @@ year with a heading plus the entitlement of YEAR."
         (taken 0)
         (booked 0))
     (dolist (i (ff/worktime--infos days (ff/worktime--year-start year)
-                                   (format "%d-12-31" year) 0))
+                                   (format "%d-12-31" year) 0 0))
       (let ((d (plist-get i :vacation-days)))
         (if (string> (plist-get i :date) today)
             (setq booked (+ booked d))
@@ -868,6 +903,7 @@ OVERALL is the balance in minutes including the opening balance."
                  (string-to-number (org-get-heading t t t t))))
          (ystart (ff/worktime--year-start year))
          (target (ff/worktime--target year))
+         (brk (ff/worktime--break year))
          (today (ff/worktime--today))
          infos)
     (if (string< end ystart)
@@ -879,7 +915,7 @@ OVERALL is the balance in minutes including the opening balance."
           (when (and (= (ff/worktime--year date) year)
                      (not (string< date ystart))
                      (ff/worktime--relevant-p date data))
-            (push (ff/worktime--day-info date data target today) infos))))
+            (push (ff/worktime--day-info date data target brk today) infos))))
       (setq infos (nreverse infos))
       (ff/worktime--insert-table
        (append
@@ -918,7 +954,7 @@ OVERALL is the balance in minutes including the opening balance."
                                                 (if (= (ff/worktime--year end) year)
                                                     end
                                                   (format "%d-12-31" year))
-                                                target)
+                                                target brk)
                             :balance))))))
 
 (defun ff/worktime--year-report (hpos days)
@@ -927,6 +963,7 @@ OVERALL is the balance in minutes including the opening balance."
                                    (goto-char hpos)
                                    (org-get-heading t t t t))))
          (target (ff/worktime--target year))
+         (brk (ff/worktime--break year))
          (today (ff/worktime--today))
          (date (ff/worktime--year-start year))
          (opening (ff/worktime--opening year))
@@ -936,7 +973,7 @@ OVERALL is the balance in minutes including the opening balance."
     (while (= (ff/worktime--year date) year)
       (let ((data (gethash date days)))
         (when (ff/worktime--relevant-p date data)
-          (let ((info (ff/worktime--day-info date data target today))
+          (let ((info (ff/worktime--day-info date data target brk today))
                 (m (string-to-number (substring date 5 7))))
             (when (or (not (string> date today)) data)
               (aset months m (cons info (aref months m))))
@@ -1449,10 +1486,11 @@ Uses the current year unless called with a prefix argument."
         (org-clock-sum)
         (let ((days (ff/worktime--scan ypos (ff/worktime--subtree-end ypos)))
               (target (ff/worktime--target year))
+              (brk (ff/worktime--break year))
               (date (ff/worktime--year-start year)))
           (while (and (= (ff/worktime--year date) year) (string< date today))
             (let* ((data (gethash date days))
-                   (info (ff/worktime--day-info date data target today))
+                   (info (ff/worktime--day-info date data target brk today))
                    (label (concat date " "
                                   (ff/worktime--format (ff/worktime--time date) "%a"))))
               (cond ((plist-get data :open)
