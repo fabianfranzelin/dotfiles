@@ -38,9 +38,7 @@ keys = [
     Key(
         [mod, "control"],
         "i",
-        lazy.spawn(
-            f"terminator -e \"bash -c '{str(Path('~/.local/bin/init').expanduser())} || bash'\""
-        ),
+        lazy.spawn(f"terminator -e \"bash -c '{str(Path('~/.local/bin/init').expanduser())} || bash'\""),
         desc="Run init script in terminal",
     ),
     # A list of available commands that can be bound to keys can be found
@@ -69,9 +67,7 @@ keys = [
     Key([mod, "shift"], "Tab", lazy.group.prev_window()),
     # Move windows between left/right columns or move up/down in current stack.
     # Moving out of range in Columns layout will create new column.
-    Key(
-        [mod, "shift"], "j", lazy.layout.shuffle_left(), desc="Move window to the left"
-    ),
+    Key([mod, "shift"], "j", lazy.layout.shuffle_left(), desc="Move window to the left"),
     Key(
         [mod, "shift"],
         "l",
@@ -122,10 +118,7 @@ keys = [
                 "-l",
                 "dimblur",
                 "-u",
-                str(
-                    Path.home()
-                    / ".local/share/backgrounds/pexels-eberhardgross-12365567.jpg"
-                ),
+                str(Path.home() / ".local/share/backgrounds/pexels-eberhardgross-12365567.jpg"),
             ]
         ),
         desc="Lock screen and update wallpaper",
@@ -138,19 +131,12 @@ keys = [
     ),
     # --------------------------------------------------------
     # Personal key bindings
-    Key(
-        [mod, "shift"], "e", lazy.spawn("emacsclient -c -a emacs"), desc="Launch Emacs"
-    ),
+    Key([mod, "shift"], "e", lazy.spawn("emacsclient -c -a emacs"), desc="Launch Emacs"),
     Key([mod, "shift"], "d", lazy.spawn("emacs --daemon"), desc="Launch Emacs server"),
     Key([mod, "shift"], "Return", lazy.spawn(my_term), desc="Launch my terminal"),
     Key([mod, "shift"], "b", lazy.spawn(my_browser), desc="Launch my browser"),
     Key([mod, "shift"], "r", lazy.reload_config(), desc="Restart Qtile"),
-    Key(
-        [mod, "shift"],
-        "q",
-        lazy.spawn(rofi_power_menu("--choices=logout")),
-        desc="Log out of Qtile (with confirmation)",
-    ),
+    Key([mod, "shift"], "q", lazy.shutdown(), desc="Shutdown Qtile"),
     Key([mod], "r", lazy.spawn("rofi -show run"), desc="Run Rofi"),
     Key([mod], "a", lazy.spawn(str(local_bin / "rofi-main"))),
     Key([mod], "s", lazy.spawn(rofi_power_menu()), desc="Power menu"),
@@ -423,9 +409,7 @@ mouse = [
         lazy.window.set_position_floating(),
         start=lazy.window.get_position(),
     ),
-    Drag(
-        [mod], "Button3", lazy.window.set_size_floating(), start=lazy.window.get_size()
-    ),
+    Drag([mod], "Button3", lazy.window.set_size_floating(), start=lazy.window.get_size()),
     Click([mod], "Button2", lazy.window.bring_to_front()),
 ]
 
