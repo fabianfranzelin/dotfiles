@@ -13,17 +13,55 @@ if command -v java > /dev/null 2>&1; then
 fi
 
 #------------------------------------------------------------------------------#
-# NVM - lazy loaded for faster shell startup
-# Instead of sourcing nvm.sh immediately, we create wrapper functions that
-# load nvm on first use.
+# NVM
+# Sourcing nvm.sh takes ~0.5s in bash and ~2.5s in zsh, so only put the
+# default node on PATH here (node, npm, npx and `#!/usr/bin/env node`
+# scripts work right away) and load nvm itself on the first `nvm` call.
 export NVM_DIR="${HOME}/.config/nvm"
+
+__nvm_load() {
+    unset -f nvm __nvm_load
+    . "$NVM_DIR/nvm.sh"
+    [ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"
+}
+
+# Print the bin dir of the version the default alias points to, if exactly
+# one installed version matches (e.g. "22.19" -> v22.19.0). Anything nvm
+# has to resolve itself (lts/*, node, ambiguous matches) fails.
+__nvm_default_bin() {
+    [ -n "$ZSH_VERSION" ] && setopt localoptions nullglob
+    local alias dir bin=""
+    read -r alias <"$NVM_DIR/alias/default" 2>/dev/null || return 1
+    alias="v${alias#v}"
+    for dir in "$NVM_DIR"/versions/node/v*; do
+        case "${dir##*/}" in
+            "$alias" | "$alias".*)
+                [ -n "$bin" ] && return 1
+                bin="$dir/bin"
+                ;;
+        esac
+    done
+    [ -x "$bin/node" ] && echo "$bin"
+}
 
 if [ -s "$NVM_DIR/nvm.sh" ]
 then
     unset -f nvm node npm npx 2>/dev/null
-    . "$NVM_DIR/nvm.sh"
-    [ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"
+    if __nvm_bin="$(__nvm_default_bin)"
+    then
+        case ":${PATH}:" in
+            *":${__nvm_bin}:"*) ;;
+            *) export PATH="${__nvm_bin}:${PATH}" ;;
+        esac
+        export NVM_BIN="$__nvm_bin"
+        export NVM_INC="${__nvm_bin%/bin}/include/node"
+        nvm() { __nvm_load; nvm "$@"; }
+    else
+        __nvm_load
+    fi
+    unset __nvm_bin
 fi
+unset -f __nvm_default_bin
 
 #------------------------------------------------------------------------------#
 # SSH agent management

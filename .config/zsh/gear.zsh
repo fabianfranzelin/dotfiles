@@ -8,34 +8,31 @@ fpath=(
     "${fpath[@]}"
 )
 
-dirs=( "${__SHELL_LIB}" )
-for dir in "${dirs[@]}"; do
-    if [ -d "${dir}/func" ]; then
-        # is folder empty?
-        if [ -n "$(ls -A "${dir}/func")" ]; then
-            for file in "${dir}/func/"*; do
-                # Read shebang to determine shell compatibility
-                local shebang="$(head -n1 "$file" 2>/dev/null)"
-                local meta="$(sed -n '2p' "$file" 2>/dev/null)"
-                # Skip bash-only files (can't be autoloaded in zsh)
-                case "$shebang" in
-                    *"/bash")
-                        # Unless explicitly marked as compatible with zsh
-                        case "$meta" in
-                            *"# shell: zsh"*|*"# shell: all"*) ;;
-                            *) continue ;;
-                        esac
-                        ;;
-                esac
-                # Skip files explicitly marked for bash only
+# Only zsh builtins here (no head/sed/ls subprocesses): this runs for
+# every file on every shell start.
+() {
+    local file shebang meta
+    for file in "${__SHELL_LIB}/func/"*(N-.); do
+        shebang="" meta=""
+        # Read shebang and the metadata line to determine shell compatibility
+        { IFS= read -r shebang; IFS= read -r meta } <"$file" 2>/dev/null
+        # Skip bash-only files (can't be autoloaded in zsh)
+        case "$shebang" in
+            *"/bash")
+                # Unless explicitly marked as compatible with zsh
                 case "$meta" in
-                    *"# shell: bash"*) continue ;;
+                    *"# shell: zsh"*|*"# shell: all"*) ;;
+                    *) continue ;;
                 esac
-                autoload -Uz "${file}";
-            done
-        fi
-    fi
-done
+                ;;
+        esac
+        # Skip files explicitly marked for bash only
+        case "$meta" in
+            *"# shell: bash"*) continue ;;
+        esac
+        autoload -Uz "${file}"
+    done
+}
 
 #------------------------------------------------------------------------------#
 # autoloading others

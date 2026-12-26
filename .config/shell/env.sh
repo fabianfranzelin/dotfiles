@@ -26,10 +26,32 @@ export LC_COLLATE="C"
 
 #------------------------------------------------------------------------------#
 # PATH
-export PATH="${HOME}/.local/bin:${HOME}/.local/share/npm/bin:${HOME}/.opencode/bin:/usr/lib/ccache:/usr/sbin:${PATH}"
+# Join colon-separated lists into $__dp_out, keeping the first occurrence of
+# each entry and dropping empty ones (which would mean the current dir).
+# Nested shells source this file again, so plain prepending would grow the
+# lists with every level.
+__dedup_path() {
+    __dp_rest="$1:" __dp_out=""
+    while [ -n "$__dp_rest" ]; do
+        __dp_dir="${__dp_rest%%:*}"
+        __dp_rest="${__dp_rest#*:}"
+        [ -n "$__dp_dir" ] || continue
+        case ":${__dp_out}:" in
+            *":${__dp_dir}:"*) ;;
+            *) __dp_out="${__dp_out:+${__dp_out}:}${__dp_dir}" ;;
+        esac
+    done
+}
+
+__dedup_path "${HOME}/.local/bin:${HOME}/.local/share/npm/bin:${HOME}/.opencode/bin:/usr/lib/ccache:/usr/sbin:${PATH}"
+export PATH="$__dp_out"
 
 # Add some default directories to LD_LIBRARY_PATH
-export LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH}"
+__dedup_path "/usr/local/lib:${LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$__dp_out"
+
+unset -f __dedup_path
+unset __dp_rest __dp_out __dp_dir
 
 #------------------------------------------------------------------------------#
 # History
