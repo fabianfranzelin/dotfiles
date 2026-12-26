@@ -144,12 +144,15 @@ __install_qtile_xsession()
     local xsessions_dir="/usr/share/xsessions"
     [ -d "${xsessions_dir}" ] || return 0
 
+    # DesktopNames makes GDM set XDG_CURRENT_DESKTOP=qtile before anything
+    # in the session (e.g. xdg-desktop-portal) gets started.
     printf '%s\n' \
         "[Desktop Entry]" \
         "Name=Qtile" \
         "Comment=Qtile Session (runs ~/.xsession)" \
         "Exec=/etc/X11/Xsession" \
         "Type=Application" \
+        "DesktopNames=qtile" \
         "Keywords=wm;tiling" \
         | sudo tee "${xsessions_dir}/qtile.desktop" > /dev/null
 

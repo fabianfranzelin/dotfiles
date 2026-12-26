@@ -13,34 +13,28 @@ if ! pgrep -u "$(id -u)" -x gnome-keyring-d >/dev/null 2>&1 \
     export GNOME_KEYRING_CONTROL
 fi
 
-# Ensure the desktop identity is qtile, not the inherited ubuntu:GNOME
-# from the display manager. Qtile >= 0.37 exports these into the
-# systemd/DBus activation environment; leaving them as GNOME causes
-# xdg-desktop-portal to try activating the (broken) GNOME portal impl,
-# which deadlocks GTK apps (e.g. Ghostty) for ~120s on launch.
+# Ensure the desktop identity is qtile, not something inherited from the
+# display manager or an earlier GNOME session.
 export XDG_CURRENT_DESKTOP=qtile
 export XDG_SESSION_DESKTOP=qtile
 unset GNOME_DESKTOP_SESSION_ID GNOME_SHELL_SESSION_MODE
 
-# Fixing the shell env above is not enough: xdg-desktop-portal (and
-# its backends) are DBus/systemd-activated, so they inherit the
-# *systemd user manager* environment, which GDM populated with
-# XDG_CURRENT_DESKTOP=ubuntu:GNOME and GNOME_* before .xsession ran.
-# Propagate the qtile identity into systemd and the DBus activation
-# environment, drop the stale GNOME_* leftovers, and stop any portal
-# instances that were already activated with the wrong env so they
-# get respawned cleanly (and pick up ~/.config/xdg-desktop-portal/
-# qtile-portals.conf, which routes portals to the gtk backend and
-# Secret to gnome-keyring).
+# DBus/systemd-activated services (e.g. xdg-desktop-portal) inherit the
+# systemd user manager environment, so propagate the qtile identity there
+# too. ~/.config/xdg-desktop-portal/qtile-portals.conf then routes the
+# portals to the gtk backend.
+#
+# Do NOT stop the portal services here: ibus (started by Xsession.d before
+# this file runs) already activates xdg-desktop-portal. Stopping that start
+# job leaves dbus-daemon waiting for the activation until its 120s timeout,
+# and every GTK4/libadwaita app (e.g. Ghostty) blocks on the portal until
+# then. A portal started before this point uses the gtk backend anyway, and
+# qtile-portals.conf never selects the GNOME backend.
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user import-environment \
         XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
     systemctl --user unset-environment \
         GNOME_DESKTOP_SESSION_ID GNOME_SHELL_SESSION_MODE
-    systemctl --user stop \
-        xdg-desktop-portal-gnome.service \
-        xdg-desktop-portal-gtk.service \
-        xdg-desktop-portal.service 2>/dev/null || true
 fi
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd \
