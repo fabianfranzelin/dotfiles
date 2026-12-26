@@ -31,6 +31,9 @@ upgrade_packages()
         "NVM_VERSION|nvm-sh/nvm|v"
         "NODE_VERSION|NODE_LTS|"
         "QTILE_PYTHON_VERSION|PYTHON_LATEST|"
+        "QTILE_VER|qtile/qtile|v"
+        "I3LOCK_COLOR_VER|Raymo111/i3lock-color|"
+        "BETTERLOCKSCREEN_VER|betterlockscreen/betterlockscreen|v"
     )
 
     local updated=0

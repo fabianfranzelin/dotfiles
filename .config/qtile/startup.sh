@@ -22,3 +22,10 @@ run_once() {
 run_once flameshot
 # disable screen off when in power mode
 run_once caffeine-indicator
+
+# Compositor, needed for the bar's opacity
+[ -x "$(command -v picom)" ] && run_once picom
+
+# Lock the screen before suspend
+[ -x "$(command -v xss-lock)" ] && run_once xss-lock --transfer-sleep-lock -- \
+    "$HOME/.local/bin/betterlockscreen" -l dimblur

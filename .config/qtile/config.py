@@ -1,12 +1,12 @@
 """My Qtile configuration."""
 
 import re
+import socket
 import subprocess
 from pathlib import Path
 from typing import Any
-import socket
 
-from libqtile import bar, hook, layout, qtile, widget  # type: ignore
+from libqtile import bar, hook, layout, widget  # type: ignore
 from libqtile.config import Click, Drag, Group, Key, Match, Screen  # type: ignore
 from libqtile.dgroups import simple_key_binder  # type: ignore
 from libqtile.lazy import lazy  # type: ignore
@@ -16,6 +16,23 @@ my_term = "terminator" if socket.gethostname() in ["pauline", "thinkpad"] else "
 # Wrapper from install_firefox strips proxy env vars; qtile's PATH lacks ~/.local/bin
 _firefox_wrapper = Path("~/.local/bin/firefox").expanduser()
 my_browser = str(_firefox_wrapper) if _firefox_wrapper.exists() else "firefox"
+local_bin = Path.home() / ".local/bin"
+
+
+def term_exec(*cmd: str) -> list[str]:
+    """Build a command that runs ``cmd`` inside my terminal.
+
+    Terminator's ``-e`` takes a single string, its ``-x`` takes the rest of
+    the command line like ghostty's ``-e``.
+    """
+    return [my_term, "-x" if my_term == "terminator" else "-e", *cmd]
+
+
+def rofi_power_menu(*args: str) -> list[str]:
+    """Build a rofi command showing rofi-power-menu with ``args``."""
+    modi = " ".join([f"p:{local_bin / 'rofi-power-menu'}", *args])
+    return ["rofi", "-show", "p", "-modi", modi]
+
 
 keys = [
     Key(
@@ -100,22 +117,23 @@ keys = [
         [mod, "shift"],
         "x",
         lazy.spawn(
-            str(Path("~/.local/bin/betterlockscreen").expanduser())
-            + " -l dimblur -u "
-            + str(
-                Path(
-                    "~/.local/share/backgrounds/pexels-eberhardgross-12365567.jpg"
-                ).expanduser()
-            )
+            [
+                str(local_bin / "betterlockscreen"),
+                "-l",
+                "dimblur",
+                "-u",
+                str(
+                    Path.home()
+                    / ".local/share/backgrounds/pexels-eberhardgross-12365567.jpg"
+                ),
+            ]
         ),
         desc="Lock screen and update wallpaper",
     ),
     Key(
         [mod],
         "x",
-        lazy.spawn(
-            str(Path("~/.local/bin/betterlockscreen").expanduser()) + " -l dimblur"
-        ),
+        lazy.spawn([str(local_bin / "betterlockscreen"), "-l", "dimblur"]),
         desc="Lock screen",
     ),
     # --------------------------------------------------------
@@ -127,14 +145,15 @@ keys = [
     Key([mod, "shift"], "Return", lazy.spawn(my_term), desc="Launch my terminal"),
     Key([mod, "shift"], "b", lazy.spawn(my_browser), desc="Launch my browser"),
     Key([mod, "shift"], "r", lazy.reload_config(), desc="Restart Qtile"),
-    Key([mod, "shift"], "q", lazy.shutdown(), desc="Shutdown Qtile"),
-    Key([mod], "r", lazy.spawn("rofi -show run"), desc="Run Rofi"),
-    Key([mod], "a", lazy.spawn(str(Path("~/.local/bin/rofi-main").expanduser()))),
     Key(
-        [mod],
-        "s",
-        lazy.spawn("rofi -show p -modi p:~/.local/bin/rofi-power-menu"),
+        [mod, "shift"],
+        "q",
+        lazy.spawn(rofi_power_menu("--choices=logout")),
+        desc="Log out of Qtile (with confirmation)",
     ),
+    Key([mod], "r", lazy.spawn("rofi -show run"), desc="Run Rofi"),
+    Key([mod], "a", lazy.spawn(str(local_bin / "rofi-main"))),
+    Key([mod], "s", lazy.spawn(rofi_power_menu()), desc="Power menu"),
     # Brightness
     Key([], "XF86MonBrightnessDown", lazy.spawn("brightnessctl set 10%-")),
     Key([], "XF86MonBrightnessUp", lazy.spawn("brightnessctl set +10%")),
@@ -181,33 +200,21 @@ layouts = [
 # --------------------------------------------------------
 
 groups = [
-    Group("Dev", layout="monadtall"),
-    Group("Com", layout="monadtall"),
+    Group("Dev"),
+    Group("Com"),
     Group(
         "Remote",
-        layout="monadtall",
         matches=[Match(title=re.compile(r"^(FE\-V\-013VV_S|Citrix Workspace)$"))],
     ),
-    Group("Other", layout="monadtall"),
+    Group("Other"),
 ]
 
-# Allow MODKEY+[0 through 9] to bind to groups, see
-# https://docs.qtile.org/en/stable/manual/config/groups.html MOD4 +
-# index Number : Switch to Group[index] MOD4 + shift + index Number :
-# Send active window to another Group
+# MOD4 + [1-9, 0]: switch to group by position
+# MOD4 + shift + [1-9, 0]: move active window to group
+# MOD4 + control + [1-9, 0]: swap current group with group
+# https://docs.qtile.org/en/stable/manual/config/groups.html
 dgroups_key_binder = simple_key_binder(mod)
 
-for i, group in enumerate(groups):
-    keys.extend(
-        [
-            Key(
-                [mod, "shift"],
-                f"{i}",
-                lazy.window.togroup(group.name),
-                desc=f"Move active window to group {group}",
-            ),
-        ]
-    )
 # --------------------------------------------------------
 
 # Based on the Emacs Doom Palenight theme
@@ -240,6 +247,36 @@ widget_defaults = {
 extension_defaults = widget_defaults.copy()
 
 
+def _poll_cmd(cmd: list[str], fallback: str = "n/a") -> str:
+    """Return the stripped output of ``cmd`` or ``fallback`` if it fails."""
+    try:
+        return subprocess.check_output(cmd, text=True, timeout=3).strip()
+    except (OSError, subprocess.SubprocessError):
+        return fallback
+
+
+def _bluetooth_status() -> str:
+    connected = _poll_cmd(["bluetoothctl", "devices", "Connected"], fallback="")
+    return f"\uf293 {len(connected.splitlines())}"
+
+
+def _sep() -> Any:
+    return widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"])
+
+
+def _icon(glyph: str, color: str) -> Any:
+    return widget.TextBox(glyph, foreground=my_colors[color], padding=6)
+
+
+def _has_backlight() -> bool:
+    backlight_dir = Path("/sys/class/backlight")
+    return backlight_dir.is_dir() and any(backlight_dir.iterdir())
+
+
+def _has_battery() -> bool:
+    return any(Path("/sys/class/power_supply").glob("BAT*"))
+
+
 def init_widgets_list(hide_sys_tray: bool = False) -> list[Any]:
     """Create my widgets for the top toolbar.
 
@@ -263,119 +300,93 @@ def init_widgets_list(hide_sys_tray: bool = False) -> list[Any]:
             urgent_border=my_colors["red"],
             rounded=False,
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
+        _sep(),
         widget.CurrentLayout(
             foreground=my_colors["cyan"],
             padding=8,
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
+        _sep(),
         widget.WindowCount(
             fmt="\uf2d2 {}",
             foreground=my_colors["violet"],
             show_zero=True,
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
+        _sep(),
         widget.WindowName(
             foreground=my_colors["fg"],
             padding=10,
             max_chars=100,
         ),
     ]
+    # Only one systray can exist across all bars
     if not hide_sys_tray:
         widgets_list += [
             widget.Systray(padding=8),
             widget.Spacer(length=10),
         ]
     widgets_list += [
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.TextBox(
-            "\uf023",
-            foreground=my_colors["teal"],
-            padding=6,
-        ),
+        _sep(),
+        _icon("\uf023", "teal"),
         widget.GenPollText(
-            func=lambda: subprocess.check_output(
-                [str(Path.home() / ".local/bin/vpn-status")]
-            )
-            .decode()
-            .strip(),
+            func=lambda: _poll_cmd([str(local_bin / "vpn-status")]),
             update_interval=5,
             foreground=my_colors["teal"],
             padding=4,
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
+        _sep(),
         widget.GenPollText(
-            func=lambda: (lambda out: f"\uf293 {len(out.splitlines()) if out else 0}")(
-                subprocess.check_output(
-                    ["bluetoothctl", "devices", "Connected"], text=True
-                ).strip()
-            ),
+            func=_bluetooth_status,
             update_interval=5,
             foreground=my_colors["blue"],
             padding=4,
-            mouse_callbacks={"Button1": lambda: qtile.spawn("blueman-manager")},
+            mouse_callbacks={"Button1": lazy.spawn("blueman-manager")},
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.TextBox(
-            "\uf028",
-            foreground=my_colors["green"],
-            padding=6,
-        ),
-        widget.Volume(foreground=my_colors["green"], padding=4),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.GenPollText(
-            func=lambda: subprocess.check_output(["brightnessctl", "-m"])
-            .decode()
-            .split(",")[3],
-            update_interval=2,
-            fmt="💡 {}",
-            foreground=my_colors["yellow"],
-            padding=4,
-        ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.TextBox(
-            "\uf244",
-            foreground=my_colors["teal"],
-            padding=6,
-        ),
-        widget.Battery(
-            battery="BAT0",
-            foreground=my_colors["teal"],
-            format="{percent:2.0%} {hour:d}:{min:02d}",
-            low_foreground=my_colors["red"],
-            low_percentage=0.15,
-            padding=4,
-        ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.TextBox(
-            "\uf2db",
-            foreground=my_colors["orange"],
-            padding=6,
-        ),
+        _sep(),
+        _icon("\uf028", "green"),
+        widget.PulseVolume(foreground=my_colors["green"], padding=4),
+    ]
+    if _has_backlight():
+        widgets_list += [
+            _sep(),
+            widget.Backlight(
+                change_command="brightnessctl set {0}%",
+                update_interval=1,
+                fmt="💡 {}",
+                foreground=my_colors["yellow"],
+                padding=4,
+            ),
+        ]
+    if _has_battery():
+        widgets_list += [
+            _sep(),
+            _icon("\uf244", "teal"),
+            widget.Battery(
+                foreground=my_colors["teal"],
+                format="{percent:2.0%} {hour:d}:{min:02d}",
+                low_foreground=my_colors["red"],
+                low_percentage=0.15,
+                padding=4,
+            ),
+        ]
+    widgets_list += [
+        _sep(),
+        _icon("\uf2db", "orange"),
         widget.CPU(
             foreground=my_colors["orange"],
             format="{load_percent}%",
-            mouse_callbacks={"Button1": lambda: qtile.spawn(my_term + " -e htop")},
+            mouse_callbacks={"Button1": lazy.spawn(term_exec("htop"))},
             padding=4,
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.TextBox(
-            "\uf085",
-            foreground=my_colors["magenta"],
-            padding=6,
-        ),
+        _sep(),
+        _icon("\uf085", "magenta"),
         widget.Memory(
             foreground=my_colors["magenta"],
             format="{MemUsed:.1f}{mm}/{MemTotal:.1f}{mm}",
             measure_mem="G",
             padding=4,
         ),
-        widget.Sep(linewidth=1, padding=10, foreground=my_colors["grey"]),
-        widget.TextBox(
-            "\uf073",
-            foreground=my_colors["blue"],
-            padding=6,
-        ),
+        _sep(),
+        _icon("\uf073", "blue"),
         widget.Clock(
             foreground=my_colors["blue"],
             format="%a %b %d  %H:%M",
@@ -387,24 +398,22 @@ def init_widgets_list(hide_sys_tray: bool = False) -> list[Any]:
     return widgets_list
 
 
-screens = [
-    Screen(
+def init_screen(hide_sys_tray: bool) -> Screen:
+    """Create a screen with my top bar."""
+    return Screen(
         top=bar.Bar(
-            widgets=init_widgets_list(),
+            widgets=init_widgets_list(hide_sys_tray=hide_sys_tray),
             opacity=0.95,
             size=24,
             margin=[4, 8, 0, 8],
         )
-    ),
-    Screen(
-        top=bar.Bar(
-            widgets=init_widgets_list(hide_sys_tray=True),
-            opacity=0.95,
-            size=24,
-            margin=[4, 8, 0, 8],
-        )
-    ),
-]
+    )
+
+
+# Qtile ignores screens without a connected monitor, so define enough for any
+# setup.
+screens = [init_screen(hide_sys_tray=index > 0) for index in range(4)]
+
 
 # Drag floating layouts.
 mouse = [
@@ -456,7 +465,7 @@ reconfigure_screens = True
 auto_minimize = True
 
 
-@hook.subscribe.startup  # type: ignore
+@hook.subscribe.startup_once  # type: ignore
 def startup() -> None:
     """Execute some applications at startup of qtile."""
     subprocess.Popen([Path("~/.config/qtile/startup.sh").expanduser()])  # noqa: SIM115

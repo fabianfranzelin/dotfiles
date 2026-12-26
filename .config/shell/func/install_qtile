@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # shell: all
 
+# shellcheck source=install_helpers
+# shellcheck source=../versions.conf
+
+# Python virtualenv that runs qtile. Also referenced by
+# ~/.local/bin/startqtile and .dir-locals.el.
+__QTILE_VENV="${HOME}/.cache/qtile/python"
+
 install_betterlockscreen()
 {
-    # Install i3lock-color https://github.com/Raymo111/i3lock-color
-    sudo apt install -y \
+    install_helpers
+    __install_load_versions
+
+    echo -e "${__COLOR_INFO}INFO: Install betterlockscreen${__COLOR_RESET}"
+    # Build dependencies of i3lock-color and runtime dependencies of
+    # betterlockscreen (imagemagick, xdpyinfo, xrdb, xset, bc)
+    sudo apt-get install -y \
         autoconf \
         gcc \
         make \
@@ -25,19 +37,127 @@ install_betterlockscreen()
         libxkbcommon-x11-dev \
         libjpeg-dev \
         libgif-dev \
-        nitrogen
+        imagemagick \
+        x11-utils \
+        x11-xserver-utils \
+        bc
 
-    (
-        TMP_I3LOCK_SRC=$(mktemp -d)
-        cd "${TMP_I3LOCK_SRC}" || exit 1
-        git clone https://github.com/Raymo111/i3lock-color.git
-        cd "i3lock-color" || exit 1
-        ./build.sh
-        ./install-i3lock-color.sh
-    )
+    # i3lock-color is not packaged for Ubuntu; it installs itself as `i3lock`
+    # https://github.com/Raymo111/i3lock-color
+    if i3lock --version 2>&1 | grep -q "${I3LOCK_COLOR_VER}"; then
+        echo -e "${__COLOR_INFO}INFO: i3lock-color ${I3LOCK_COLOR_VER} already installed, skipping.${__COLOR_RESET}"
+    else
+        (
+            TMP_I3LOCK_SRC=$(mktemp -d)
+            trap 'rm -rf "${TMP_I3LOCK_SRC}"' EXIT
+            git clone --depth 1 --branch "${I3LOCK_COLOR_VER}" \
+                https://github.com/Raymo111/i3lock-color.git "${TMP_I3LOCK_SRC}/i3lock-color"
+            cd "${TMP_I3LOCK_SRC}/i3lock-color" || exit 1
+            # Builds and runs `sudo make install`
+            ./install-i3lock-color.sh
+        )
+    fi
 
-    # Now install betterlockscreen
-    wget https://raw.githubusercontent.com/betterlockscreen/betterlockscreen/main/install.sh -O - -q | bash -s user
+    install_github_binary \
+        "https://raw.githubusercontent.com/betterlockscreen/betterlockscreen/v${BETTERLOCKSCREEN_VER}/betterlockscreen" \
+        "betterlockscreen" \
+        "${BETTERLOCKSCREEN_VER}"
+}
+
+# Create or update the virtualenv with qtile and its Python dependencies.
+__install_qtile_python_env()
+{
+    local uv_bin current_version
+    uv_bin="$(command -v uv || echo "${HOME}/.local/bin/uv")"
+    if [ ! -x "${uv_bin}" ]; then
+        echo -e "${__COLOR_ERR}ERROR: uv not found. Run install_base first.${__COLOR_RESET}" >&2
+        return 1
+    fi
+
+    # Older setups compiled a full Python into this directory. Move it
+    # aside so a venv can take its place.
+    if [ -d "${__QTILE_VENV}" ] && [ ! -f "${__QTILE_VENV}/pyvenv.cfg" ]; then
+        echo -e "${__COLOR_WARN}Replacing the self-compiled Python in '${__QTILE_VENV}' by a uv venv. The old one is moved to '${__QTILE_VENV}.old'. Log out and in again afterwards.${__COLOR_RESET}"
+        rm -rf "${__QTILE_VENV}.old"
+        mv "${__QTILE_VENV}" "${__QTILE_VENV}.old"
+    fi
+
+    # Recreate the venv when QTILE_PYTHON_VERSION changed
+    if [ -x "${__QTILE_VENV}/bin/python3" ]; then
+        current_version="$("${__QTILE_VENV}/bin/python3" -c 'import platform; print(platform.python_version())')"
+        if [ "${current_version}" != "${QTILE_PYTHON_VERSION}" ]; then
+            echo -e "${__COLOR_INFO}INFO: Upgrade qtile Python ${current_version} -> ${QTILE_PYTHON_VERSION}${__COLOR_RESET}"
+            rm -rf "${__QTILE_VENV}"
+        fi
+    fi
+
+    if [ ! -x "${__QTILE_VENV}/bin/python3" ]; then
+        "${uv_bin}" venv --managed-python --python "${QTILE_PYTHON_VERSION}" "${__QTILE_VENV}"
+    fi
+
+    # optional-core: dbus-fast (systray, notifications), qtile shell & migrate
+    # psutil, pulsectl-asyncio: CPU/Memory and PulseVolume widgets
+    # ipython ... mypy: Python tooling for editing the config (eglot)
+    "${uv_bin}" pip install --python "${__QTILE_VENV}/bin/python3" --upgrade \
+        "qtile[optional-core]==${QTILE_VER}" \
+        psutil \
+        pulsectl-asyncio \
+        ipython \
+        ipdb \
+        ruff \
+        mypy
+}
+
+# Ignore the laptop lid so external monitors keep working when it is closed.
+# https://askubuntu.com/questions/15520/how-can-i-tell-ubuntu-to-do-nothing-when-i-close-my-laptop-lid
+__install_qtile_ignore_lid()
+{
+    echo "Ignore when lid is closed (systemd-logind)"
+    sudo mkdir -p /etc/systemd/logind.conf.d
+    printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n' \
+        | sudo tee /etc/systemd/logind.conf.d/lid-ignore.conf > /dev/null
+
+    # GNOME settings daemon can override logind; disable its lid actions too
+    echo "Ignore when lid is closed (gnome-settings-daemon)"
+    gsettings set org.gnome.settings-daemon.plugins.power lid-close-ac-action 'nothing'
+    gsettings set org.gnome.settings-daemon.plugins.power lid-close-battery-action 'nothing'
+
+    local upower_conf="/etc/UPower/UPower.conf"
+    if [ -f "${upower_conf}" ]; then
+        echo "Ignore when lid is closed (upower)"
+        sudo sed -i "s/IgnoreLid=false/IgnoreLid=true/g" "${upower_conf}"
+    fi
+
+    # Disable autorandr lid listener: it re-matches profiles on lid
+    # close, fails to match (eDP disappears), and falls back to
+    # "default" which turns off external monitors.
+    if systemctl cat autorandr-lid-listener.service &>/dev/null; then
+        echo "Disable autorandr lid listener"
+        sudo systemctl disable --now autorandr-lid-listener.service
+    fi
+}
+
+# Register qtile as a session in the display manager (GDM). The session runs
+# /etc/X11/Xsession, which executes ~/.xsession.
+__install_qtile_xsession()
+{
+    local xsessions_dir="/usr/share/xsessions"
+    [ -d "${xsessions_dir}" ] || return 0
+
+    printf '%s\n' \
+        "[Desktop Entry]" \
+        "Name=Qtile" \
+        "Comment=Qtile Session (runs ~/.xsession)" \
+        "Exec=/etc/X11/Xsession" \
+        "Type=Application" \
+        "Keywords=wm;tiling" \
+        | sudo tee "${xsessions_dir}/qtile.desktop" > /dev/null
+
+    # Remove the old entry that previous versions of this script created
+    local old_entry="${xsessions_dir}/custom.desktop"
+    if [ -f "${old_entry}" ] && grep -q '^Name=Qtile$' "${old_entry}"; then
+        sudo rm -f "${old_entry}"
+    fi
 }
 
 install_qtile()
@@ -45,135 +165,49 @@ install_qtile()
     install_helpers
     __install_load_versions
 
-    echo -e "${__COLOR_INFO}INFO: Install Qtile desktop manager${__COLOR_RESET}"
-    QTILE_PYTHON_HOME="${HOME}/.cache/qtile/python"
-    QTILE_PYTHON_FILEPATH="${QTILE_PYTHON_HOME}/bin/python3"
+    echo -e "${__COLOR_INFO}INFO: Install Qtile ${QTILE_VER} (Python ${QTILE_PYTHON_VERSION})${__COLOR_RESET}"
+    __install_qtile_python_env || return 1
 
-    # Install the right Python version for qtile (>=3.10)
-    if [ ! -f "${QTILE_PYTHON_FILEPATH}" ]; then
-        (
-            # Install Python
-            TMP_PYTHON_SRC=$(mktemp -d)
-            cd "${TMP_PYTHON_SRC}" || exit 1
-            wget "http://www.python.org/ftp/python/${QTILE_PYTHON_VERSION}/Python-${QTILE_PYTHON_VERSION}.tgz"
-            tar -zxvf "Python-${QTILE_PYTHON_VERSION}.tgz"
-            cd "Python-${QTILE_PYTHON_VERSION}" || exit 1
-
-            mkdir -p "${QTILE_PYTHON_HOME}"
-            ./configure --prefix="${QTILE_PYTHON_HOME}"
-            make -j"$(nproc)"
-            make install
-        )
+    if ! ( __is_linux ); then
+        return 0
     fi
 
-    # install qtile and its dependencies for this exact version
-    ${QTILE_PYTHON_FILEPATH} -m pip install --upgrade pip wheel setuptools
-    ${QTILE_PYTHON_FILEPATH} -m pip install --upgrade xcffib
-    ${QTILE_PYTHON_FILEPATH} -m pip install --upgrade --no-cache-dir cairocffi
-    sudo apt-get install -y libpangocairo-1.0-0
-    ${QTILE_PYTHON_FILEPATH} -m pip uninstall qtile
-    ${QTILE_PYTHON_FILEPATH} -m pip install qtile
-    # Install dependencies for widgets
-    ${QTILE_PYTHON_FILEPATH} -m pip install --upgrade psutil pulsectl-asyncio dbus-next dbus-fast
-    # For eglot
-    ${QTILE_PYTHON_FILEPATH} -m pip install ipython ipdb ruff mypy
+    echo -e "${__COLOR_INFO}INFO: Install X session and tools for Qtile${__COLOR_RESET}"
+    # libcairo2, libpangocairo, libxcb-cursor0: loaded by qtile at runtime
+    # rofi: launcher and power menu
+    # autorandr: save/load screen layouts (autorandr --save/--load <name>)
+    # brightnessctl, pulseaudio-utils (pactl): brightness and volume keys
+    # nitrogen: wallpaper, picom: compositor, xss-lock: lock before suspend
+    # xserver-xephyr: test the config in a nested X server
+    sudo apt-get install -y \
+        libcairo2 \
+        libpangocairo-1.0-0 \
+        libxcb-cursor0 \
+        rofi \
+        autorandr \
+        brightnessctl \
+        pulseaudio-utils \
+        nitrogen \
+        picom \
+        xss-lock \
+        xserver-xephyr
 
-    # setup X and other tools
-    if ( __is_linux )
-    then
-        echo -e "${__COLOR_INFO}INFO: Install X configs for Qtile${__COLOR_RESET}"
+    # Allow brightnessctl without sudo
+    sudo usermod -a -G video "${USER}"
 
-        # Create xsessions entry for qtile according to
-        # https://docs.qtile.org/en/latest/manual/install/index.html#starting-qtile
-        XSESSIONS_PATH="/usr/share/xsessions"
-        if [ -d "${XSESSIONS_PATH}" ]; then
-            QTILE_DESKTOP_FILE_PATH="${XSESSIONS_PATH}/qtile.desktop"
-            if [ ! -f "${QTILE_DESKTOP_FILE_PATH}" ]; then
-                echo "[Desktop Entry]
-Name=Qtile
-Comment=Qtile Session
-Exec=startqtile
-Type=Application
-                Keywords=wm;tiling" | sudo tee "${QTILE_DESKTOP_FILE_PATH}"
-            else
-                echo -e "${__COLOR_WARN}The file '${QTILE_DESKTOP_FILE_PATH}' already exists. Skip creation. ${__COLOR_RESET}"
-            fi
+    __install_qtile_xsession
 
-            CUSTOM_DESKTOP_FILE_PATH="${XSESSIONS_PATH}/custom.desktop"
-            if [ ! -f "${CUSTOM_DESKTOP_FILE_PATH}" ]; then
-                echo "[Desktop Entry]
-Name=Qtile
-Comment=Qtile Session
-Exec=/etc/X11/Xsession
-Type=Application
-                Keywords=wm;tiling" | sudo tee "${CUSTOM_DESKTOP_FILE_PATH}"
-            else
-                echo -e "${__COLOR_WARN}The file '${CUSTOM_DESKTOP_FILE_PATH}' already exists. Skip creation. ${__COLOR_RESET}"
-            fi
-
-            if [ "$(hostname)" = "FEWI-C-0007J" ]
-            then
-                # Update power management: ignore lid close so external monitors
-                # keep working with the lid closed.
-                # https://askubuntu.com/questions/15520/how-can-i-tell-ubuntu-to-do-nothing-when-i-close-my-laptop-lid
-                echo "Ignore when lid is closed (systemd-logind)"
-                sudo mkdir -p /etc/systemd/logind.conf.d
-                printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n' \
-                    | sudo tee /etc/systemd/logind.conf.d/lid-ignore.conf > /dev/null
-
-                # GNOME settings daemon can override logind; disable its lid actions too
-                echo "Ignore when lid is closed (gnome-settings-daemon)"
-                gsettings set org.gnome.settings-daemon.plugins.power lid-close-ac-action 'nothing'
-                gsettings set org.gnome.settings-daemon.plugins.power lid-close-battery-action 'nothing'
-
-                UPOWER="/etc/UPower/UPower.conf"
-                if [ -f "${UPOWER}" ]
-                then
-                    echo "Ignore when lid is closed (upower)"
-                    sudo sed -i "s/IgnoreLid=false/IgnoreLid=true/g" "${UPOWER}"
-                fi
-
-                # Disable autorandr lid listener: it re-matches profiles on lid
-                # close, fails to match (eDP disappears), and falls back to
-                # "default" which turns off external monitors.
-                echo "Disable autorandr lid listener"
-                sudo systemctl disable --now autorandr-lid-listener.service
-            fi
-        fi
-
-        # Install rofi
-        sudo apt-get install -y \
-            rofi
-
-        ROFI_POWER_MENU="${HOME}/.local/bin/rofi-power-menu"
-        if [ ! -f "${ROFI_POWER_MENU}" ]
-        then
-            (
-                TMP_SRC=$(mktemp -d)
-                git_clone_or_pull "https://github.com/jluttine/rofi-power-menu.git" "${TMP_SRC}/rofi-power-menu"
-                cp "${TMP_SRC}/rofi-power-menu/rofi-power-menu" "${ROFI_POWER_MENU}"
-            )
-        fi
-
-        # install autorandr for automatic detection of screen setups.
-        # Setup the desired screen layout with xrandr. Use autorandr
-        # --save <name> to create a new screen profile. Use autorandr
-        # --load <name> to load it again.
-        sudo apt-get install -y \
-            autorandr \
-            brightnessctl
-
-        # Make sure that you can run brightnessctl without sudo
-        sudo usermod -a -G video "${USER}"
-
-        # Install pulseaudio for audio control
-        sudo apt install -y \
-            pulseaudio-utils \
-            pulseaudio
+    if [ "$(hostname)" = "FEWI-C-0007J" ]; then
+        __install_qtile_ignore_lid
     fi
+
+    local rofi_power_menu="${HOME}/.local/bin/rofi-power-menu"
+    if [ ! -f "${rofi_power_menu}" ]; then
+        mkdir -p "$(dirname "${rofi_power_menu}")"
+        wget -q -O "${rofi_power_menu}" \
+            "https://raw.githubusercontent.com/jluttine/rofi-power-menu/master/rofi-power-menu"
+        chmod +x "${rofi_power_menu}"
+    fi
+
+    install_betterlockscreen
 }
-
-# zsh autoload compatibility: execute on first load
-if [[ -n "${ZSH_VERSION:-}" ]] && [[ "${funcstack[1]:-}" == "install_qtile" ]]; then
-    install_qtile "$@"
-fi

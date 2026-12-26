@@ -12,7 +12,7 @@
                              :command-line "./configure"
                              :working-dir project-dir)
                        (list :command-name "sh:configure & install (skip Emacs and Qtile)"
-                             :command-line "./configure -i --skip-emacs-build --skip-qtile-installation"
+                             :command-line "./configure -i --skip-emacs --skip-qtile"
                              :working-dir project-dir
                              :runner 'ff/run-command-runner-vterm)
                        (list :command-name "sh:generate git credentials"
@@ -50,8 +50,33 @@
                             (list :command-name "sh:build and serve"
                                   :command-line "./build.el && ./serve.el"
                                   :working-dir docs-dir))))))
+         ;; Qtile ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+         ;; Run the working copy of the config in a nested X server.
+         ;; Press Ctrl+Shift inside the Xephyr window to grab the
+         ;; keyboard, otherwise the outer Qtile catches the Super keys.
+         (eval . (defun run-command-recipe-ff/qtile ()
+                   (when-let* ((project-dir (locate-dominating-file default-directory ".config/qtile/config.py"))
+                               (qtile-bin (expand-file-name "~/.cache/qtile/python/bin/qtile"))
+                               ((file-executable-p qtile-bin))
+                               ((executable-find "Xephyr")))
+                     (list
+                      (list :command-name "qtile:test config in Xephyr"
+                            :command-line
+                            (mapconcat
+                             #'identity
+                             (list
+                              "d=9; while [ -e /tmp/.X11-unix/X$d ]; do d=$((d+1)); done;"
+                              "Xephyr :$d -ac -br -resizeable -screen 1600x900 & xephyr_pid=$!;"
+                              "trap 'kill $xephyr_pid 2>/dev/null' EXIT;"
+                              "while [ ! -e /tmp/.X11-unix/X$d ]; do sleep 0.1; done;"
+                              ;; QTILE_XEPHYR=1 makes Qtile log to stdout
+                              (format "DISPLAY=:$d QTILE_XEPHYR=1 %s start -l INFO -c .config/qtile/config.py"
+                                      qtile-bin))
+                             " ")
+                            :working-dir project-dir)))))
          (run-command-recipes . (run-command-recipe-ff/configure
-                                 run-command-recipe-ff/docs))))
+                                 run-command-recipe-ff/docs
+                                 run-command-recipe-ff/qtile))))
  (yaml-mode . ((eglot-workspace-configuration
                 . (:yaml (:rules (:key-ordering nil
                                                 :line-length nil)

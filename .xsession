@@ -2,7 +2,16 @@
 
 # Set default keyboard layout to german and replace caps lock by
 # control
-setxkbmap -layout de -option ctrl:nocaps
+~/.local/bin/set_keyboard_layout
+
+# Display managers start gnome-keyring via PAM, startx (~/.xinitrc)
+# does not. Start it only if it is not running yet. SSH is handled by
+# gpg-agent / gcr-ssh-agent, so skip the deprecated ssh component.
+if ! pgrep -u "$(id -u)" -x gnome-keyring-d >/dev/null 2>&1 \
+        && command -v gnome-keyring-daemon >/dev/null 2>&1; then
+    eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets)"
+    export GNOME_KEYRING_CONTROL
+fi
 
 # Ensure the desktop identity is qtile, not the inherited ubuntu:GNOME
 # from the display manager. Qtile >= 0.37 exports these into the
@@ -38,8 +47,8 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
 fi
 
-# Start Qtile
-~/.local/bin/startqtile
+# Start Qtile (exec: the session ends when qtile exits)
+exec ~/.local/bin/startqtile
 
 # Start xcfe
 # /usr/bin/startxfce4

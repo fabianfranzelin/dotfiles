@@ -10,5 +10,5 @@ PYTHON_HOME="${HOME}/.cache/qtile/python"
 QTILE_PYTHON_FILEPATH="${PYTHON_HOME}/bin/python3"
 QTILE_BIN_FILEPATH="${PYTHON_HOME}/bin/qtile"
 
-# launch qtile
-${QTILE_PYTHON_FILEPATH} ${QTILE_BIN_FILEPATH} start -c "${HOME}/.config/qtile/config.py"
+# launch qtile (exec: replace this shell so qtile is the session process)
+exec "${QTILE_PYTHON_FILEPATH}" "${QTILE_BIN_FILEPATH}" start -c "${HOME}/.config/qtile/config.py"
