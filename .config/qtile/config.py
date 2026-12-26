@@ -38,7 +38,7 @@ keys = [
     Key(
         [mod, "control"],
         "i",
-        lazy.spawn(f"terminator -e \"bash -c '{str(Path('~/.local/bin/init').expanduser())} || bash'\""),
+        lazy.spawn(term_exec("bash", "-c", f"{local_bin / 'init'} || bash")),
         desc="Run init script in terminal",
     ),
     # A list of available commands that can be bound to keys can be found
