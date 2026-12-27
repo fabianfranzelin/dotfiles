@@ -1334,7 +1334,8 @@ is checked as soon as it is selected."
    (let ((from (org-read-date nil nil nil "Vacation from: ")))
      (ff/worktime--with-file
        (ff/worktime--vacation-days from from (format "vacation from %s" from)))
-     (let ((to (org-read-date nil nil nil "Vacation to: ")))
+     (let ((to (org-read-date nil nil nil "Vacation to: "
+                              (org-time-string-to-time from))))
        (when (string> from to) (user-error "End date before start date"))
        (list from to))))
   (when (string> from to) (user-error "End date before start date"))
