@@ -125,7 +125,8 @@ PROJECT: path to project"
                              (ff/project-magit "Magit")
                              (project-dired "Dired")
                              (project-vc-dir "VC-Dir")
-                             (affe-find "Fuzzy find")))
+                             (affe-find "Fuzzy find")
+                             (agent-shell "Agent")))
   (project-vc-extra-root-markers '(".project.el"))
   (project-vc-ignores '("build/" "install/" ".*cache/" "__pycache__"))
   :bind
@@ -134,7 +135,8 @@ PROJECT: path to project"
         ("g" . ff/project-magit)
         ("v" . project-vc-dir)
         ("t" . ff/project-project-tab)
-        ("C" . run-command)))
+        ("C" . run-command)
+        ("a" . agent-shell)))
 
 ;; `vc-ignore-dir-regexp' excludes Tramp paths (see ff-core.el) to keep
 ;; VC off remote files, but `project-try-vc' reuses it as the stop
