@@ -32,6 +32,10 @@ DESCRIPTION
               Install npm packages
        --skip-npm
               Skip npm installation
+       --install-ai-tools
+              Install AI tools (OpenCode, RTK, Goose, Ollama, qodo)
+       --skip-ai-tools
+              Skip AI tools installation
        --install-zsh
               Install ZSH
        --skip-zsh
@@ -91,6 +95,7 @@ __SHELL_LIB="${DOTFILES}/.config/shell"
 . "${__SHELL_LIB}/func/install_base"
 . "${__SHELL_LIB}/func/install_git"
 . "${__SHELL_LIB}/func/install_npm"
+. "${__SHELL_LIB}/func/install_ai_tools"
 . "${__SHELL_LIB}/func/install_docker"
 . "${__SHELL_LIB}/func/install_emacs"
 . "${__SHELL_LIB}/func/install_qtile"
@@ -149,6 +154,14 @@ while [ "${#}" -gt 0 ]; do
             ;;
         '--skip-npm')
             SKIP_NPM=1
+            shift # past argument
+            ;;
+        '--install-ai-tools')
+            INSTALL_AI_TOOLS=1
+            shift # past argument
+            ;;
+        '--skip-ai-tools')
+            SKIP_AI_TOOLS=1
             shift # past argument
             ;;
         '--install-emacs')
@@ -221,6 +234,7 @@ install_device_blackview()
     install_firefox
     install_git
     install_npm
+    install_ai_tools
     install_zsh
     install_emacs
     install_docker
@@ -232,6 +246,7 @@ install_device_pauline()
     install_firefox
     install_git
     install_npm
+    install_ai_tools
     install_zsh
     install_emacs
     install_docker
@@ -243,6 +258,7 @@ install_device_thinkpad()
     install_firefox
     install_git
     install_npm
+    install_ai_tools
     install_zsh
     install_emacs
     install_docker
@@ -389,6 +405,11 @@ fi
 if { [ -n "${INSTALL_ALL}" ] && [ -z "${SKIP_NPM}" ]; } || [ -n "${INSTALL_NPM}" ]
 then
     install_npm
+fi
+
+if { [ -n "${INSTALL_ALL}" ] && [ -z "${SKIP_AI_TOOLS}" ]; } || [ -n "${INSTALL_AI_TOOLS}" ]
+then
+    install_ai_tools
 fi
 
 if { [ -n "${INSTALL_ALL}" ] && [ -z "${SKIP_QTILE}" ]; } || [ -n "${INSTALL_QTILE}" ]

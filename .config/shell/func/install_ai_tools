@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# shell: all
+
+# shellcheck source=install_helpers
+# shellcheck source=../versions.conf
+
+install_ai_tools() {
+    install_helpers
+    __install_load_versions
+
+    # --- OpenCode v2 (installs to ~/.opencode/bin, already on PATH via env.sh) ---
+    # Plugins such as opencode-tokenscope are declared in opencode.json and
+    # installed by opencode itself.
+    if __install_has_version "${HOME}/.opencode/bin/opencode" "${OPENCODE_VER}"; then
+        echo -e "${__COLOR_INFO:-}INFO: opencode ${OPENCODE_VER} already installed, skipping.${__COLOR_RESET:-}"
+    else
+        curl -fsSL https://opencode.ai/v2/install \
+            | bash -s -- --version "${OPENCODE_VER}" --no-modify-path
+    fi
+
+    # --- RTK (installs to ~/.local/bin) ---
+    if __install_has_version rtk "${RTK_VER}"; then
+        echo -e "${__COLOR_INFO:-}INFO: rtk ${RTK_VER} already installed, skipping.${__COLOR_RESET:-}"
+    else
+        curl -fsSL "https://raw.githubusercontent.com/rtk-ai/rtk/refs/tags/v${RTK_VER}/install.sh" \
+            | RTK_VERSION="v${RTK_VER}" sh
+    fi
+
+    # --- Goose (installs to ~/.local/bin) ---
+    if __install_has_version goose "${GOOSE_VER}"; then
+        echo -e "${__COLOR_INFO:-}INFO: goose ${GOOSE_VER} already installed, skipping.${__COLOR_RESET:-}"
+    else
+        curl -fsSL "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VER}/download_cli.sh" \
+            | GOOSE_VERSION="v${GOOSE_VER}" CONFIGURE=false bash
+    fi
+
+    # --- Ollama (sudo, systemd service, large download) ---
+    case "$(hostname)" in
+        thinkpad|pauline)
+            echo -e "${__COLOR_INFO:-}INFO: Skipping Ollama on $(hostname).${__COLOR_RESET:-}"
+            ;;
+        *)
+            if __install_has_version ollama "${OLLAMA_VER}"; then
+                echo -e "${__COLOR_INFO:-}INFO: ollama ${OLLAMA_VER} already installed, skipping.${__COLOR_RESET:-}"
+            else
+                curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION="${OLLAMA_VER}" sh
+            fi
+            ;;
+    esac
+
+    # --- npm based tools ---
+    if ! command -v npm &>/dev/null; then
+        echo -e "${__COLOR_WARN:-}WARN: npm not found, skipping qodo. Run install_npm first.${__COLOR_RESET:-}" >&2
+        return 0
+    fi
+
+    # The v1 package "opencode-ai" would shadow ~/.opencode/bin/opencode.
+    if npm ls -g opencode-ai &>/dev/null; then
+        npm uninstall -g opencode-ai
+    fi
+
+    npm install -g "@qodo/command@${QODO_VER}"
+}

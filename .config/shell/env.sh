@@ -43,7 +43,7 @@ __dedup_path() {
     done
 }
 
-__dedup_path "${HOME}/.local/bin:${HOME}/.local/share/npm/bin:${HOME}/.opencode/bin:/usr/lib/ccache:/usr/sbin:${PATH}"
+__dedup_path "${HOME}/.local/bin:${HOME}/.opencode/bin:${HOME}/.local/share/npm/bin:/usr/lib/ccache:/usr/sbin:${PATH}"
 export PATH="$__dp_out"
 
 # Add some default directories to LD_LIBRARY_PATH

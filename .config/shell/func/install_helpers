@@ -49,6 +49,12 @@ __install_load_versions() {
     fi
 }
 
+# Return 0 if <cmd> is executable and "<cmd> --version" reports <version>.
+# Usage: __install_has_version <cmd> <version>
+__install_has_version() {
+    command -v "$1" &>/dev/null && "$1" --version 2>&1 | grep -qF "$2"
+}
+
 # Download and install a .deb from a URL.
 # Idempotent: skips if $check_cmd --version already contains $version.
 #

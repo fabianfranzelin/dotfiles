@@ -34,6 +34,11 @@ upgrade_packages()
         "QTILE_VER|qtile/qtile|v"
         "I3LOCK_COLOR_VER|Raymo111/i3lock-color|"
         "BETTERLOCKSCREEN_VER|betterlockscreen/betterlockscreen|v"
+        "OPENCODE_VER|NPM:@opencode/cli|"
+        "QODO_VER|NPM:@qodo/command|"
+        "RTK_VER|rtk-ai/rtk|v"
+        "GOOSE_VER|aaif-goose/goose|v"
+        "OLLAMA_VER|ollama/ollama|v"
     )
 
     local updated=0
@@ -131,6 +136,10 @@ __upgrade_fetch_latest() {
             # Python: get latest 3.x stable release
             __upgrade_fetch_python_latest
             ;;
+        NPM:*)
+            # npm package: get the "latest" dist-tag from the registry
+            __upgrade_fetch_npm_latest "${repo#NPM:}"
+            ;;
         *)
             # GitHub release
             __upgrade_fetch_github_latest "${repo}" "${strip_prefix}"
@@ -168,6 +177,13 @@ __upgrade_fetch_github_latest() {
     fi
 
     echo "${tag}"
+}
+
+# Fetch latest version of an npm package from the registry.
+# Args: $1 = package name (e.g. @opencode/cli)
+__upgrade_fetch_npm_latest() {
+    curl -fsSL "https://registry.npmjs.org/$1/latest" 2>/dev/null \
+        | grep -oP '"version":"\K[^"]+' | head -1
 }
 
 # Fetch latest GDB version from sourceware FTP.

@@ -247,30 +247,6 @@ install_packages_manually() {
 
     # --- D2lang ---
     curl -fsSL https://d2lang.com/install.sh | sh -s --
-
-    # Install Opencode
-    # curl -fsSL https://opencode.ai/install | bash
-    # curl -fsSL https://opencode.ai/v2/install | bash
-    # Tokenscope
-    # npm install -g @ramtinj95/opencode-tokenscope
-
-
-    # Install RTK
-    # curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh
-    # rtk init
-    # rtk init -g --opencode
-
-    # Install Ollama
-    # curl -fsSL https://ollama.com/install.sh | sh
-
-    # Install Goose
-    # curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash
-
-    # Install qodo
-    # npm install -g @qodo/command
-
-    # Install azure sdk for ai
-    # npm install -g @ai-sdk/azure
 }
 
 configure_gnupg() {
