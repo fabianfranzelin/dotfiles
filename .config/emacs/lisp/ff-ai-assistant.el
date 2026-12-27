@@ -110,7 +110,8 @@ agent-shell does not touch the project's .gitignore."
    '((display-buffer-reuse-window display-buffer-use-some-window)))
   (agent-shell-write-inhibit-minor-modes
    '(aggressive-indent-mode apheleia-mode copilot-mode))
-  :bind (:prefix-map ff/agent-shell-map
+  :bind (:prefix-map
+         ff/agent-shell-map
          :prefix "C-c a"
          ("a" . agent-shell)
          ("t" . agent-shell-toggle)
@@ -133,7 +134,6 @@ agent-shell does not touch the project's .gitignore."
 
 (use-package agent-shell-consult
   :straight (:host github :repo "Gleek/agent-shell-consult")
-  :after (agent-shell consult)
   :custom
   (agent-shell-consult-session-agents '(agent-shell-opencode-make-agent-config
                                         agent-shell-github-make-copilot-config))
