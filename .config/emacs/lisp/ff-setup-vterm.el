@@ -143,11 +143,6 @@ Tramp prefix of the current `default-directory' is prepended."
   (ff/start-vterm))
 
 (use-package vterm
-  :preface
-  ;; ensure system packages
-  (ff/ensure-apt-package "cmake" "cmake")
-  (ff/ensure-apt-package "libtool-bin" "libtool")
-  (ff/ensure-apt-package "zsh" "zsh")
   :custom
   (vterm-shell "/bin/zsh")
   (vterm-max-scrollback 100000)

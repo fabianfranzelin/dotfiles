@@ -84,10 +84,70 @@ install_github_deb() {
         TEMP_DIR=$(mktemp -d)
         cd "${TEMP_DIR}" || exit 1
         echo -e "${__COLOR_INFO:-}INFO: Downloading ${filename}${__COLOR_RESET:-}"
-        wget -q "${url}" -O "${filename}"
-        sudo dpkg -i "${filename}"
+        if ! wget -q "${url}" -O "${filename}"; then
+            echo -e "${__COLOR_ERR:-}ERROR: Failed to download ${url}${__COLOR_RESET:-}" >&2
+            rm -rf "${TEMP_DIR}"
+            exit 1
+        fi
+        # apt-get (unlike dpkg -i) also installs missing dependencies
+        if ! sudo apt-get install -y "./${filename}"; then
+            echo -e "${__COLOR_ERR:-}ERROR: Failed to install ${filename}${__COLOR_RESET:-}" >&2
+            rm -rf "${TEMP_DIR}"
+            exit 1
+        fi
         rm -rf "${TEMP_DIR}"
     )
+}
+
+# Find the download URL of a .deb asset in the GitHub releases of <repo>.
+# Prefers the release whose tag starts with "<preferred_version>-"; otherwise
+# falls back to the newest release that provides a matching asset.
+#
+# Usage: __install_github_deb_asset_url <repo> <suffix> [preferred_version]
+#   repo               - GitHub "owner/name"
+#   suffix             - Asset filename suffix (e.g. "_amd64_24.04.deb")
+#   preferred_version  - (optional) Version to prefer (e.g. "1.4.0")
+# Returns: 0 and prints the URL on success,
+#          1 if the GitHub API request failed,
+#          2 if no release provides a matching asset.
+__install_github_deb_asset_url() {
+    local repo="$1"
+    local suffix="$2"
+    local preferred="${3:-}"
+    local api_url="https://api.github.com/repos/${repo}/releases?per_page=30"
+    local response urls url
+    local curl_args=(-fsSL)
+
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        curl_args+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+
+    if ! response=$(curl "${curl_args[@]}" "${api_url}"); then
+        echo -e "${__COLOR_ERR:-}ERROR: Failed to query ${api_url}${__COLOR_RESET:-}" >&2
+        return 1
+    fi
+
+    urls=$(printf '%s\n' "${response}" \
+        | grep -oP '"browser_download_url":\s*"\K[^"]+' \
+        | grep -E -- "${suffix//./\\.}\$" || true)
+
+    if [ -z "${urls}" ]; then
+        return 2
+    fi
+
+    if [ -n "${preferred}" ]; then
+        url=$(printf '%s\n' "${urls}" | grep -F -- "/download/${preferred}-" | head -1 || true)
+        if [ -n "${url}" ]; then
+            echo "${url}"
+            return 0
+        fi
+    fi
+
+    url=$(printf '%s\n' "${urls}" | head -1)
+    if [ -n "${preferred}" ]; then
+        echo -e "${__COLOR_INFO:-}INFO: No ${repo} ${preferred} asset matching *${suffix}, using $(basename "${url}").${__COLOR_RESET:-}" >&2
+    fi
+    echo "${url}"
 }
 
 # Download a binary from a URL into ~/.local/bin.
@@ -114,7 +174,11 @@ install_github_binary() {
 
     mkdir -p "${bin_dir}"
     echo -e "${__COLOR_INFO:-}INFO: Downloading ${target_name} from ${url}${__COLOR_RESET:-}"
-    wget -q -O "${target_path}" "${url}"
+    if ! wget -q -O "${target_path}" "${url}"; then
+        echo -e "${__COLOR_ERR:-}ERROR: Failed to download ${url}${__COLOR_RESET:-}" >&2
+        rm -f "${target_path}"
+        return 1
+    fi
     chmod +x "${target_path}"
 }
 

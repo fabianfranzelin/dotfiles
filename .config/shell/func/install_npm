@@ -39,23 +39,9 @@ install_npm()
         return 1
     fi
 
-    # install lsp servers, linters, etc.
-    npm install -g \
-        yaml-language-server \
-        bash-language-server \
-        typescript \
-        typescript-language-server \
-        dockerfile-language-server-nodejs \
-        jsonlint \
-        vscode-langservers-extracted \
-        prettier-json \
-        prettier \
-        eslint
-
     # install other npm packages
     npm install -g \
-        yarn \
-        @github/copilot-language-server
+        yarn
 
     # Install decktape for exporting reveal.js presentations
     npm install -g decktape

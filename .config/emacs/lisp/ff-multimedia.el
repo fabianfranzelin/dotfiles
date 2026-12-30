@@ -8,8 +8,6 @@
 ;; Find radio streams: https://streamurl.link/
 ;; https://www.radio-browser.info/gui/#!/stations
 
-(ff/ensure-apt-package "mpv" "mpv")
-
 (use-package emms
   :commands (emms emms-start emms-stop emms-pause emms-play-streamlist
                   emms-play-file emms-play-directory emms-play-playlist)

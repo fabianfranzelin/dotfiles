@@ -19,9 +19,6 @@
 ;; Common functions
 (require 'ff-common)
 
-;; install system dependencies
-(require 'ff-ensure-system-packages)
-
 ;; -----------------------------------------------------------------------------------
 ;; Container handling
 
@@ -71,10 +68,6 @@ Path pairs whose container or host side is nil are skipped."
 (setq c-ts-mode-indent-offset 4)
 
 (with-eval-after-load 'eglot
-  ;; make sure that system packages are available
-  (ff/ensure-apt-package "clangd" "clangd")
-  (ff/ensure-apt-package "clang" "clang")
-
   ;; register clangd as default lsp server in eglot
   (add-to-list 'eglot-server-programs `((c++-ts-mode c-ts-mode)
                                         . ("clangd"
@@ -95,7 +88,6 @@ Path pairs whose container or host side is nil are skipped."
 
 ;; configure auto format
 (with-eval-after-load 'apheleia
-  (ff/ensure-apt-package "clang-format" "clang-format")
   (add-hook 'c++-ts-mode-hook 'apheleia-mode)
   (add-hook 'c-ts-mode-hook 'apheleia-mode))
 
@@ -105,9 +97,6 @@ Path pairs whose container or host side is nil are skipped."
 
 (use-package cmake-ts-mode
   :straight (:type built-in)
-  :preface
-  ;; install system dependencies
-  (ff/ensure-python-package "cmake-language-server" nil "cmake-language-server")
   :mode (("\\.cmake\\'" . cmake-ts-mode)
          ("CMakeLists\\.txt\\'" . cmake-ts-mode)))
 

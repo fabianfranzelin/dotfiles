@@ -283,11 +283,6 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 (add-hook 'bash-ts-mode-hook #'eglot-ensure)
 
-;; Make sure that my preferred linter is installed
-(ff/ensure-apt-package "shellcheck" "shellcheck")
-(ff/ensure-npm-package "bash-language-server" "bash-language-server")
-(ff/ensure-python-package "beautysh" nil "beautysh")
-
 ;; make shell script executable
 (add-hook 'after-save-hook
           #'executable-make-buffer-file-executable-if-script-p)
@@ -308,9 +303,6 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 ;; YAML
 ;; -------------------------------------------------------------------
-(ff/ensure-python-package "yamllint" nil "yamllint")
-(ff/ensure-npm-package "yaml-language-server" "yaml-language-server")
-
 (defvar ff/yaml-indent-offset 2
   "Number of spaces for each YAML indentation level.")
 
@@ -369,8 +361,6 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 (add-hook 'dockerfile-ts-mode-hook #'eglot-ensure)
 
-(ff/ensure-npm-package "dockerfile-language-server-nodejs" "docker-langserver")
-
 (use-package docker
   :defer t
   :custom
@@ -415,12 +405,8 @@ Uses theme background in GUI, near-black in terminal.")
 (add-hook 'typescript-ts-mode-hook #'eglot-ensure)
 (add-hook 'tsx-ts-mode-hook #'eglot-ensure)
 
-(ff/ensure-npm-package "typescript-language-server" "typescript-language-server")
-(ff/ensure-npm-package "prettier" "prettier")
-
 ;; enable eslint for javascript/typescript as a flymake backend so it
 ;; runs alongside the tsserver diagnostics eglot already provides.
-(ff/ensure-npm-package "eslint" "eslint")
 (use-package flymake-eslint
   :hook
   ((js-ts-mode typescript-ts-mode tsx-ts-mode) . flymake-eslint-enable)
@@ -462,10 +448,6 @@ Uses theme background in GUI, near-black in terminal.")
 ;; -------------------------------------------------------------------
 (add-hook 'json-ts-mode-hook #'eglot-ensure)
 
-;; ensure system packages
-(ff/ensure-npm-package "jsonlint" "jsonlint")
-(ff/ensure-npm-package "prettier-json" "prettier-json")
-
 (add-to-list 'auto-mode-alist '("\\.inst\\'" . json-ts-mode))
 
 ;; configure auto format
@@ -480,8 +462,6 @@ Uses theme background in GUI, near-black in terminal.")
 (add-hook 'robot-mode-hook #'eglot-ensure)
 
 (use-package robot-mode
-  :preface
-  (ff/ensure-python-package "robotframework-robocop" "6.11.0" "robocop")
   :mode
   ("\\.robot\\'" . robot-mode))
 
@@ -497,9 +477,6 @@ Uses theme background in GUI, near-black in terminal.")
     (setf (alist-get 'robot-mode apheleia-mode-alist) 'robotidy)))
 
 (with-eval-after-load 'eglot
-  ;; make sure that system packages are available
-  (ff/ensure-python-package "robotframework-lsp" nil "robotframework_ls")
-
   ;; register robotframework_ls as default lsp server in eglot
   (add-to-list 'eglot-server-programs `(robot-mode "robotframework_ls")))
 

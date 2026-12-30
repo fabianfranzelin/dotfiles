@@ -88,10 +88,8 @@ agent-shell does not touch the project's .gitignore."
      :on-event (lambda (_) (ff/agent-shell--notify buffer "Permission requested")))))
 
 (use-package agent-shell
-  :preface
-  ;; Add agent installation configs here; OpenCode (`ff/opencode-command')
-  ;; is installed by its own installer into ~/.opencode/bin.
-  (ff/ensure-npm-package "@github/copilot" "copilot")
+  ;; Agents are installed outside Emacs: @github/copilot by install_emacs,
+  ;; OpenCode (`ff/opencode-command') by install_ai_tools.
   :hook (agent-shell-mode . ff/agent-shell--subscribe)
   :custom
   (agent-shell-preferred-agent-config 'opencode)
@@ -103,9 +101,9 @@ agent-shell does not touch the project's .gitignore."
   (agent-shell-show-cost-indicator t)
   (agent-shell-dot-subdir-function #'ff/agent-shell-dot-subdir)
   (agent-shell-display-action
-   '((display-buffer-reuse-window display-buffer-in-side-window)
-     (side . right) (slot . 0) (window-width . 0.4)))
-  ;; Open files from the side window in a main window.
+   '((display-buffer-reuse-window display-buffer-in-direction)
+     (direction . right) (window-width . 0.5)))
+  ;; Open files from the shell in another window.
   (agent-shell-file-display-action
    '((display-buffer-reuse-window display-buffer-use-some-window)))
   (agent-shell-write-inhibit-minor-modes

@@ -5,20 +5,9 @@
 
 ;;; Code:
 
-;; install system dependencies
-(require 'ff-ensure-system-packages)
-
-;; Debuggers like ipdb (`realgud:pdb-command-name') must be installed
-;; in the python environment of the project.
-(ff/ensure-python-package "ipython" nil "ipython")
-(ff/ensure-python-package "ruff" nil "ruff")
-(ff/ensure-python-package "basedpyright" nil "basedpyright-langserver")
-(ff/ensure-python-package "mypy" nil "mypy")
-(ff/ensure-python-package "pylint" nil "pylint")
-;; python-lsp-server (pylsp) is the primary LSP server. It aggregates
-;; mypy, pylint and ruff diagnostics behind a single eglot connection.
-(ff/ensure-python-package "python-lsp-server" nil "pylsp"
-                          '("pylsp-mypy" "python-lsp-ruff"))
+;; Python tools are installed by install_emacs (shell).  Debuggers like
+;; ipdb (`realgud:pdb-command-name') must be installed in the python
+;; environment of the project.
 
 ;; eglot hook
 (add-hook 'python-ts-mode-hook #'eglot-ensure)
@@ -89,8 +78,6 @@
 (use-package python-pytest
   ;; the bindings live in `python-base-mode-map'
   :after python
-  :preface
-  (ff/ensure-python-package "pytest" nil "pytest")
   :config
   ;; add option to increase verbosity after the "-x" option.
   (transient-append-suffix

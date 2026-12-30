@@ -81,8 +81,8 @@
 (with-eval-after-load 'eglot
   ;; Sphinx, rst-mode
   ;; make esbonio the default lsp server for rst-mode
-  ;; currently only version 0.16.4 works
-  (ff/ensure-python-package "esbonio" "0.16.4" "esbonio")
+  ;; currently only version 0.16.4 works, see ESBONIO_VER in
+  ;; .config/shell/versions.conf
 
   (defclass eglot-esbonio (eglot-lsp-server) ()
     :documentation "Esbonio Language Server.")
@@ -105,18 +105,11 @@
 ;; -------------------------------------------------------------------
 ;; Plantuml & Graphviz mode
 ;; -------------------------------------------------------------------
-(ff/ensure-apt-package "graphviz" "dot")
-
-(defvar ff/plantuml-version "1.2026.2"
-  "Version number of the plantuml jar.")
+;; The plantuml jar is installed by install_emacs (shell).
 (defvar ff/plantuml-jar
-  (expand-file-name (format "plantuml/plantuml-%s.jar" ff/plantuml-version)
-                    no-littering-var-directory)
+  (expand-file-name "plantuml/plantuml.jar"
+                    (or (getenv "XDG_DATA_HOME") "~/.local/share"))
   "Path to the plantuml jar.")
-(defvar ff/plantuml-url
-  (format "https://github.com/plantuml/plantuml/releases/download/v%s/%s"
-          ff/plantuml-version (file-name-nondirectory ff/plantuml-jar))
-  "URL to download plantuml from github.")
 (defvar ff/plantuml-jar-args
   (list "-charset" "UTF-8" "-DRELATIVE_INCLUDE=\".\"" "-Djava.awt.headless=true")
   "Arguments passed to the plantuml jar.")
@@ -124,15 +117,6 @@
 ;; plantuml setup for org-babel
 (setq org-plantuml-jar-path ff/plantuml-jar
       org-plantuml-args ff/plantuml-jar-args)
-
-(defun ff/plantuml-install ()
-  "Download the plantuml jar unless it is already installed.
-Consider using (plantuml-download-jar) as alternative."
-  (interactive)
-  (unless (file-exists-p ff/plantuml-jar)
-    (make-directory (file-name-directory ff/plantuml-jar) t)
-    (message "[plantuml] Downloading to %s" ff/plantuml-jar)
-    (url-copy-file ff/plantuml-url ff/plantuml-jar)))
 
 (defun ff/plantuml-create-svg (source-filename)
   "Create an SVG from the plantuml file SOURCE-FILENAME."
@@ -159,7 +143,6 @@ Consider using (plantuml-download-jar) as alternative."
    ("\\.iuml\\'" . plantuml-mode)
    ("\\.uml\\'" . plantuml-mode))
   :config
-  (ff/plantuml-install)
   (setq plantuml-jar-path ff/plantuml-jar
         plantuml-jar-args ff/plantuml-jar-args
         plantuml-default-exec-mode 'jar

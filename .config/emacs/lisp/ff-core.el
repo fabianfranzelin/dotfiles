@@ -56,7 +56,76 @@
   (no-littering-theme-backups))
 
 ;; -------------------------------------------------------------------
-(require 'ff-ensure-system-packages)
+;; Run shell commands as root
+;; -------------------------------------------------------------------
+(require 'compile)
+(require 'subr-x)
+
+;; always use a new buffer for `async-shell-command' (M-&) when one is busy
+(setq async-shell-command-buffer 'new-buffer)
+
+(defvar auth-source-pass-filename)
+
+(defun ff/--sudo-password ()
+  "Return the sudo password from the password store, or prompt for it.
+The entry is looked up under passwords/sudo@`system-name'."
+  (require 'auth-source-pass)
+  (let* ((entry (format "passwords/sudo@%s" (system-name)))
+         (file (expand-file-name (concat entry ".gpg") auth-source-pass-filename))
+         (pwd (when (file-exists-p file)
+                (ignore-errors (auth-source-pass-get 'secret entry)))))
+    (if (and (stringp pwd) (not (string-empty-p pwd)))
+        pwd
+      (read-passwd (format "[sudo] password for %s: " user-login-name)))))
+
+(defun ff/--compile-command (command &optional prefix stdin)
+  "Run shell COMMAND asynchronously in a fresh, non-interactive compilation buffer.
+
+PREFIX: buffer name prefix, defaults to \"install\"; the buffer is
+named *PREFIX: COMMAND* (uniquified, one buffer per run).
+STDIN: optional string sent to the process before closing its stdin.
+
+The process uses a pipe (no pty), so STDIN is never echoed into the
+buffer.  Stdin is always closed afterwards, so commands that prompt
+get EOF instead of hanging.  Returns the compilation buffer."
+  (let* ((name (generate-new-buffer-name
+                (format "*%s: %s*" (or prefix "install") command)))
+         (process-connection-type nil)
+         (compilation-disable-input nil)
+         (buf (compilation-start command 'compilation-mode
+                                 (lambda (_mode) name)))
+         (proc (get-buffer-process buf)))
+    (when (process-live-p proc)
+      (when stdin
+        (process-send-string proc stdin))
+      (ignore-errors (process-send-eof proc)))
+    buf))
+
+(defun ff/--async-sudo-shell-command (command &optional directory)
+  "Run COMMAND asynchronously as root via sudo, without TRAMP.
+
+The output is shown in a dedicated compilation buffer.  When Emacs
+already runs as root, COMMAND is executed directly.  When sudo does
+not need a password (cached credentials or NOPASSWD), no password is
+sent.  Otherwise the password is taken from the password store or
+prompted for, and fed to sudo via stdin.
+
+DIRECTORY: working directory, defaults to `default-directory'."
+  (let ((default-directory (or directory default-directory)))
+    (cond
+     ((zerop (user-uid))
+      (ff/--compile-command command "sudo"))
+     ((not (executable-find "sudo"))
+      (user-error "Command `sudo' not found; cannot run: %s" command))
+     ((zerop (call-process "sudo" nil nil nil "-n" "true"))
+      (ff/--compile-command
+       (format "sudo -n sh -c %s" (shell-quote-argument command))
+       "sudo"))
+     (t
+      (ff/--compile-command
+       (format "sudo -S -p '' sh -c %s" (shell-quote-argument command))
+       "sudo"
+       (concat (ff/--sudo-password) "\n"))))))
 
 (defun ff/is-mobile ()
   "Define small screen sizes as mobile.
@@ -252,7 +321,6 @@ COMMAND: command to be executed"
 (keymap-global-set "C-j" 'newline-and-indent)
 
 ;; let firefox be the default browser
-(ff/ensure-apt-package "firefox" "firefox")
 (customize-set-variable 'browse-url-browser-function 'browse-url-firefox)
 
 ;; cycle through windows within the same frame
@@ -979,8 +1047,6 @@ completion or `M-x' prompt) is active."
 ;; Ripgrep integration
 ;; -------------------------------------------------------------------
 (setopt grep-use-headings t)
-
-(ff/ensure-apt-package "ripgrep" "rg")
 
 (use-package rg
   :straight (rg :type git :host github :repo "fabianfranzelin/rg.el")

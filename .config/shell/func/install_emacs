@@ -1,46 +1,41 @@
 #!/usr/bin/env bash
 # shell: all
 
-install_emacs()
-{
-    # install Emacs. First, just the regular version.
-    if ! command -v emacs &> /dev/null
-    then
-        echo "Install default Emacs from package sources."
-        sudo apt-get install -y \
-            emacs
-    fi
+# shellcheck source=install_helpers
+# shellcheck source=../versions.conf
 
-    # ---------------------------------------------------------
-    # install dependencies for Emacs
+# Runtime dependencies of the Emacs configuration. Some general tools
+# that Emacs relies on are installed elsewhere:
+#   install_base:    openjdk (plantuml, LanguageTool), latexmk, pandoc,
+#                    buildifier, starpls, uv, pylint
+#   install_npm:     node and npm
+#   install_zsh:     zsh (vterm shell)
+#   install_firefox: firefox (default browser)
+
+__install_emacs_apt_packages() {
     sudo apt-get install -y \
-        markdown \
         graphviz \
-        fonts-cantarell \
         cmake \
         libtool-bin \
         aspell \
         aspell-de \
         aspell-en \
         aspell-es \
+        enchant-2 \
+        libenchant-2-dev \
         clang-format \
         clang-tidy \
         clangd \
         clang \
-        libc++-dev \
-        libc++abi-dev \
-        valgrind \
-        ripgrep \
         fd-find \
+        ripgrep \
+        unzip \
         shellcheck \
         poppler-utils \
-        mpv \
-        enchant-2 \
-        libenchant-2-dev \
-        libgit2-dev
+        mpv
 
     # List of packages with specific versions
-    packages=(
+    local packages=(
         "clang-12"
         "clangd-12"
         "clang-tidy-12"
@@ -63,6 +58,124 @@ install_emacs()
         libpoppler-glib-dev \
         libpoppler-private-dev \
         imagemagick
+}
+
+__install_emacs_python_tools() {
+    if ! command -v uv &>/dev/null; then
+        echo -e "${__COLOR_WARN:-}WARN: uv not found, skipping Python tools for Emacs. Run install_base first.${__COLOR_RESET:-}" >&2
+        return 0
+    fi
+
+    # Each tool gets its own isolated environment. --force takes over
+    # executables in ~/.local/bin left behind by `pip install --user`.
+    local tools=(
+        "ipython"
+        "ruff"
+        "basedpyright"
+        "mypy"
+        "pytest"
+        "cmake-language-server"
+        "proselint"
+        "codespell"
+        "beautysh"
+        "yamllint"
+        "mdformat"
+        "esbonio==${ESBONIO_VER}"
+        "robotframework-robocop==${ROBOCOP_VER}"
+        "robotframework-lsp"
+        # rebot for `ff/dwim-shell-commands-rebot'
+        "robotframework"
+    )
+
+    for tool in "${tools[@]}"; do
+        uv tool install --upgrade --force "${tool}" \
+            || echo -e "${__COLOR_WARN:-}WARN: Failed to install ${tool}.${__COLOR_RESET:-}" >&2
+    done
+
+    # pylsp aggregates mypy, pylint and ruff diagnostics via plugins
+    uv tool install --upgrade --force python-lsp-server \
+        --with pylsp-mypy \
+        --with python-lsp-ruff \
+        || echo -e "${__COLOR_WARN:-}WARN: Failed to install python-lsp-server.${__COLOR_RESET:-}" >&2
+}
+
+__install_emacs_npm_packages() {
+    if ! command -v npm &>/dev/null; then
+        echo -e "${__COLOR_WARN:-}WARN: npm not found, skipping npm packages for Emacs. Run install_npm first.${__COLOR_RESET:-}" >&2
+        return 0
+    fi
+
+    # lsp servers, linters and formatters
+    npm install -g \
+        yaml-language-server \
+        bash-language-server \
+        typescript \
+        typescript-language-server \
+        dockerfile-language-server-nodejs \
+        jsonlint \
+        vscode-langservers-extracted \
+        prettier-json \
+        prettier \
+        eslint
+
+    # copilot.el and agent-shell
+    npm install -g \
+        @github/copilot-language-server \
+        @github/copilot
+}
+
+__install_emacs_downloads() {
+    local data_home="${XDG_DATA_HOME:-${HOME}/.local/share}"
+
+    # --- PlantUML jar ---
+    local plantuml_dir="${data_home}/plantuml"
+    local plantuml_jar="plantuml-${PLANTUML_VER}.jar"
+    if [ -f "${plantuml_dir}/${plantuml_jar}" ]; then
+        echo -e "${__COLOR_INFO:-}INFO: plantuml ${PLANTUML_VER} already installed, skipping.${__COLOR_RESET:-}"
+    else
+        mkdir -p "${plantuml_dir}"
+        wget -q -O "${plantuml_dir}/${plantuml_jar}" \
+            "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VER}/${plantuml_jar}"
+    fi
+    ln -sfn "${plantuml_jar}" "${plantuml_dir}/plantuml.jar"
+
+    # --- LanguageTool ---
+    local langtool_dir="${data_home}/languagetool"
+    local langtool_name="LanguageTool-${LANGTOOL_VER}"
+    if [ -f "${langtool_dir}/${langtool_name}/languagetool-server.jar" ]; then
+        echo -e "${__COLOR_INFO:-}INFO: LanguageTool ${LANGTOOL_VER} already installed, skipping.${__COLOR_RESET:-}"
+    else
+        (
+            TEMP_DIR=$(mktemp -d)
+            cd "${TEMP_DIR}" || exit 1
+            wget -q "https://languagetool.org/download/${langtool_name}.zip"
+            mkdir -p "${langtool_dir}"
+            unzip -q -o "${langtool_name}.zip" -d "${langtool_dir}"
+            rm -rf "${TEMP_DIR}"
+        )
+    fi
+    ln -sfn "${langtool_name}" "${langtool_dir}/current"
+}
+
+install_emacs()
+{
+    install_helpers
+    __install_load_versions
+
+    # install Emacs. First, just the regular version.
+    if ! command -v emacs &> /dev/null
+    then
+        echo "Install default Emacs from package sources."
+        sudo apt-get install -y \
+            emacs
+    fi
+
+    # ---------------------------------------------------------
+    # install dependencies for Emacs
+    __install_emacs_apt_packages
+    __install_emacs_python_tools
+    __install_emacs_npm_packages
+    __install_emacs_downloads
 
     (
         # now, install the newest version available by building and
