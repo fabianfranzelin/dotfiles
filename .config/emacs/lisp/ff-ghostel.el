@@ -227,6 +227,13 @@ fallback, e.g. after the automatic prompt was cancelled."
   ;; (popper), the M-s and M-g prefixes, and C-l as in vterm
   (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "C-l" "C-\\"
                                "M-x" "M-:" "M-o" "M-*" "M-s" "M-g"))
+  :custom-face
+  ;; doom-palenight has no background color below truecolor, so on such
+  ;; a tty `ansi-color-black' is empty and ghostel falls back to the
+  ;; default foreground: ANSI black turns light grey.
+  (ghostel-color-black ((((type tty) (min-colors 257)) :inherit ansi-color-black)
+                        (((type tty)) :foreground "black" :background "black")
+                        (t :inherit ansi-color-black)))
   :config
   (add-hook 'ghostel-exit-functions #'ff/ghostel--delete-windows)
   (add-hook 'ghostel-password-prompt-functions #'ff/ghostel-pass-password-source)
