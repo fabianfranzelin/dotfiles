@@ -44,6 +44,24 @@ OUTPUT-BUFFER: buffer to run the command in"
       (vterm-send-string command-line)
       (vterm-send-return))))
 
+(defun ff/run-command-runner-ghostel (command-line _buffer-base-name output-buffer)
+  "Command runner based on `ghostel-mode'.
+
+Executes COMMAND-LINE in an interactive shell in buffer OUTPUT-BUFFER,
+which stays open after the command has finished.
+
+COMMAND-LINE: command to run
+_BUFFER-BASE-NAME: name of the buffer
+OUTPUT-BUFFER: buffer to run the command in"
+  (require 'ghostel)
+  (let ((name (ff/ghostel-buffer-name (substring (buffer-name output-buffer) 7 -1)))
+        (shell (ensure-list ghostel-shell)))
+    (with-current-buffer output-buffer
+      (rename-buffer name)
+      (ghostel-exec output-buffer (car shell) (cdr shell))
+      (ghostel-send-string command-line)
+      (ghostel-send-key "return"))))
+
 ;; define make tasks
 (defun run-command-recipe-ff/cc ()
   "Define Make recipes for run command package."
@@ -117,6 +135,11 @@ PROJECT: path to project"
   (interactive)
   (ff/start-vterm-in-dir (project-root (project-current t))))
 
+(defun ff/project-ghostel ()
+  "Start a new ghostel in the root directory of the current project."
+  (interactive)
+  (ff/start-ghostel-in-dir (project-root (project-current t))))
+
 (use-package project
   :straight (:type built-in)
   :custom
@@ -126,7 +149,8 @@ PROJECT: path to project"
                              (project-dired "Dired")
                              (project-vc-dir "VC-Dir")
                              (affe-find "Fuzzy find")
-                             (agent-shell "Agent")))
+                             (agent-shell "Agent")
+                             (ff/project-ghostel "Ghostel")))
   (project-vc-extra-root-markers '(".project.el"))
   (project-vc-ignores '("build/" "install/" ".*cache/" "__pycache__"))
   :bind
@@ -136,7 +160,8 @@ PROJECT: path to project"
         ("v" . project-vc-dir)
         ("t" . ff/project-project-tab)
         ("C" . run-command)
-        ("a" . agent-shell)))
+        ("a" . agent-shell)
+        ("m" . ff/project-ghostel)))
 
 ;; `vc-ignore-dir-regexp' excludes Tramp paths (see ff-core.el) to keep
 ;; VC off remote files, but `project-try-vc' reuses it as the stop

@@ -284,6 +284,7 @@ FUN: function to be called on the entry's path"
 ;; Show number of lines in the left side of the buffer
 (dolist (mode '(term-mode-hook
                 vterm-mode-hook
+                ghostel-mode-hook
                 dired-mode-hook
                 compilation-mode-hook
                 pdf-view-mode-hook

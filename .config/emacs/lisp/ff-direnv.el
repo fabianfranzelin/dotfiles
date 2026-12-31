@@ -9,8 +9,8 @@
 ;;
 ;; Exceptions that intentionally keep the host environment:
 ;; - AI agents (agent-shell, copilot), which need host node/opencode
-;; - vterm: zsh starts with the host environment and its own direnv hook
-;;   switches to the project environment at the first prompt
+;; - vterm, ghostel: zsh starts with the host environment and its own
+;;   direnv hook switches to the project environment at the first prompt
 ;;
 ;; This module must be required last in init.el, so that
 ;; `envrc-global-mode' is enabled after all other global minor modes.
@@ -45,7 +45,7 @@
         (exec-path (default-value 'exec-path)))
     (apply orig args)))
 
-(defvar ff/direnv-excluded-modes '(agent-shell-mode vterm-mode)
+(defvar ff/direnv-excluded-modes '(agent-shell-mode vterm-mode ghostel-mode)
   "Major modes in which `envrc-mode' is not enabled.")
 
 (defun ff/direnv-maybe-skip (orig &rest args)

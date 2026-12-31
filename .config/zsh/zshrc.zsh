@@ -71,6 +71,11 @@ fi
 # shellcheck source=vterm.zsh
 [[ -f "${ZDOTDIR}/vterm.zsh" ]] && . "${ZDOTDIR}/vterm.zsh"
 
+# ----------------------------------------------------
+# ghostel setup
+# shellcheck source=ghostel.zsh
+[[ -f "${ZDOTDIR}/ghostel.zsh" ]] && . "${ZDOTDIR}/ghostel.zsh"
+
 #------------------------------------------------------------------------------#
 # ros setup
 

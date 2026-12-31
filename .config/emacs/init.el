@@ -11,6 +11,7 @@
 (require 'ff-core)
 (require 'ff-vertical-completion)
 (require 'ff-setup-vterm)
+(require 'ff-ghostel)
 (require 'ff-version-control)
 (require 'ff-project-management)
 (require 'ff-organize-life)

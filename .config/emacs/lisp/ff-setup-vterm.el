@@ -90,16 +90,6 @@ MISC is the value returned by `ff/save-shell-buffer'."
         ;; close all windows
         (ff/close-windows visible-buffers))))
 
-(defun ff/read-last-command-from-shell-history ()
-  "Read the last command that is listed in the shell's history file."
-  (let* ((file-content (with-temp-buffer
-                         (insert-file-contents (or (getenv "HISTFILE")
-                                                   (expand-file-name "~/.zsh_history")))
-                         (buffer-string)))
-         (lines (split-string file-content "\n"))
-         (second-last-line (car (last lines 2))))
-    second-last-line))
-
 (defun ff/vterm-send-password ()
   "Use Emacs prompt to enter password for vterm.
 

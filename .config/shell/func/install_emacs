@@ -9,7 +9,7 @@
 #   install_base:    openjdk (plantuml, LanguageTool), latexmk, pandoc,
 #                    buildifier, starpls, uv, pylint
 #   install_npm:     node and npm
-#   install_zsh:     zsh (vterm shell)
+#   install_zsh:     zsh (vterm and ghostel shell)
 #   install_firefox: firefox (default browser)
 
 __install_emacs_apt_packages() {
@@ -155,6 +155,23 @@ __install_emacs_downloads() {
         )
     fi
     ln -sfn "${langtool_name}" "${langtool_dir}/current"
+
+    # --- Zig (compiles the ghostel native module) ---
+    local zig_dir="${data_home}/zig"
+    local zig_name
+    zig_name="zig-$(uname -m)-linux-${ZIG_VER}"
+    if [ -x "${zig_dir}/${zig_name}/zig" ]; then
+        echo -e "${__COLOR_INFO:-}INFO: zig ${ZIG_VER} already installed, skipping.${__COLOR_RESET:-}"
+    else
+        mkdir -p "${zig_dir}"
+        wget -q -O - "https://ziglang.org/download/${ZIG_VER}/${zig_name}.tar.xz" \
+            | tar -xJ -C "${zig_dir}" \
+            || echo -e "${__COLOR_WARN:-}WARN: Failed to install zig ${ZIG_VER}.${__COLOR_RESET:-}" >&2
+    fi
+    if [ -x "${zig_dir}/${zig_name}/zig" ]; then
+        mkdir -p "${HOME}/.local/bin"
+        ln -sfn "${zig_dir}/${zig_name}/zig" "${HOME}/.local/bin/zig"
+    fi
 }
 
 install_emacs()

@@ -18,6 +18,16 @@
   "Return non-nil when the buffer BUFFER-NAME is shown in a window."
   (and (get-buffer-window buffer-name) t))
 
+(defun ff/read-last-command-from-shell-history ()
+  "Read the last command that is listed in the shell's history file."
+  (let* ((file-content (with-temp-buffer
+                         (insert-file-contents (or (getenv "HISTFILE")
+                                                   (expand-file-name "~/.zsh_history")))
+                         (buffer-string)))
+         (lines (split-string file-content "\n"))
+         (second-last-line (car (last lines 2))))
+    second-last-line))
+
 (defun ff/toggle-shell-vertical-alignment ()
   "Toggle whether the alignment of shells is vertical or horizontal."
   (interactive)
