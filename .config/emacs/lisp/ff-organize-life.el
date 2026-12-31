@@ -190,6 +190,23 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
         ("C-c +" . nil)
         ("C-c -" . nil)))
 
+;; Navigate the calendar with the same keys as the org date prompt:
+;; f/b (day), n/p (week), F/B (month) and N/P (year).  The "print date
+;; in other calendars" prefix previously on "p" moves to "C-c p".
+(use-package calendar
+  :config
+  (keymap-set calendar-mode-map "C-c p" (keymap-lookup calendar-mode-map "p"))
+  (pcase-dolist (`(,key . ,command)
+                 '(("f" . calendar-forward-day)
+                   ("b" . calendar-backward-day)
+                   ("n" . calendar-forward-week)
+                   ("p" . calendar-backward-week)
+                   ("F" . calendar-forward-month)
+                   ("B" . calendar-backward-month)
+                   ("N" . calendar-forward-year)
+                   ("P" . calendar-backward-year)))
+    (keymap-set calendar-mode-map key command)))
+
 (with-eval-after-load 'vertico
   ;; Fix completion issues with vertico and org
   (advice-add #'org-make-tags-matcher :around #'vertico-enforce-basic-completion)
