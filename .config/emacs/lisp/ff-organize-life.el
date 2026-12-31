@@ -878,6 +878,25 @@ FILE-PAGE: page at which the annotation refers to"
 
 (add-to-list 'org-latex-packages-alist '("ngerman" "babel" t) t)
 
+
+;; -------------------------------------------------------------------
+;; Writing curriculum with org
+;; -------------------------------------------------------------------
+;; moderncv loads hyperref itself at the end of the preamble, so skip
+;; Org's default packages and load hyperref with the same options early
+;; enough for Org's \hypersetup.
+(with-eval-after-load 'ox-latex
+  (add-to-list 'org-latex-classes
+               '("moderncv"
+                 "\\documentclass{moderncv}
+\[NO-DEFAULT-PACKAGES]
+\\usepackage[utf8]{inputenc}
+\\usepackage[unicode]{hyperref}
+\[PACKAGES]
+\[EXTRA]"
+                 ("\\section{%s}" . "\\section*{%s}")
+                 ("\\subsection{%s}" . "\\subsection*{%s}"))))
+
 (setq org-koma-letter-default-class "ff-letter"
       org-koma-letter-class-option-file "DIN")
 
