@@ -13,52 +13,224 @@ DIR: directory path"
   (expand-file-name dir))
 
 (defvar org-roam-dailies-directory)
+(defvar org-state)
+(defvar org-last-state)
+
+;; -------------------------------------------------------------------
+;; Task workflow (GTD style, see https://config.daviwil.com/workflow)
+;;
+;; Every note file with open tasks is a project. A project should
+;; always have a NEXT action (or a WAIT); projects with only TODOs
+;; are "stuck" and show up in the dashboard and the weekly review.
+;; New things land in the inbox and are refiled from there.
+;; -------------------------------------------------------------------
+(defvar ff/org-stale-days 90
+  "Open tasks created more than this many days ago are stale.")
+
+(defun ff/org-inbox-file ()
+  "Return the inbox file of the current org directory.
+Based on `org-directory' rather than `org-roam-dailies-directory',
+which `ff/org-set-roam-directory' may point at another project."
+  (expand-file-name "notes/journal/inbox.org" org-directory))
+
+(defun ff/org-inbox-p ()
+  "Return non-nil if the current buffer visits the inbox."
+  (when-let* ((file (buffer-file-name (buffer-base-buffer))))
+    (string= (expand-file-name file) (ff/org-inbox-file))))
+
+(defvar-local ff/org-agenda--context nil
+  "Cache of `ff/org-agenda-context' as (MODIFICATION-TICK . NAME).")
+
+(defun ff/org-agenda-context ()
+  "Return a short project name for the agenda entry at point.
+This is the #+title of the file without a trailing date, or the
+category if the file has no title."
+  (let ((tick (buffer-chars-modified-tick)))
+    (cond
+     ;; e.g. time grid lines, evaluated in the agenda buffer
+     ((not (derived-mode-p 'org-mode)) "")
+     ((eql (car ff/org-agenda--context) tick) (cdr ff/org-agenda--context))
+     (t
+      (let ((title (cadr (assoc "TITLE" (org-collect-keywords '("TITLE"))))))
+        (cdr (setq ff/org-agenda--context
+                   (cons tick
+                         (truncate-string-to-width
+                          (if title
+                              (replace-regexp-in-string " *([0-9]\\{4\\}-[^)]*)\\'" "" title)
+                            (or (org-get-category) ""))
+                          16 nil nil "…")))))))))
+
+(defun ff/org-entry-created-time ()
+  "Return when the entry at point was created, or nil if unknown.
+Uses the CREATED property, then the first inactive timestamp of the
+entry, then the date prefix of org-roam file names."
+  (save-excursion
+    (org-back-to-heading t)
+    (let ((created (org-entry-get nil "CREATED"))
+          (end (save-excursion (outline-next-heading) (point)))
+          (file (buffer-file-name (buffer-base-buffer))))
+      (cond
+       ;; a malformed CREATED must not break the whole agenda
+       (created (ignore-errors (org-time-string-to-time created)))
+       ((re-search-forward org-ts-regexp-inactive end t)
+        (org-time-string-to-time (match-string 0)))
+       ((and file (string-match "\\`\\([0-9]\\{4\\}\\)\\([0-9]\\{2\\}\\)\\([0-9]\\{2\\}\\)[0-9]\\{4\\}-"
+                                (file-name-nondirectory file)))
+        (let ((date (mapcar (lambda (n) (string-to-number (match-string n (file-name-nondirectory file))))
+                            '(1 2 3))))
+          (encode-time (list 0 0 0 (nth 2 date) (nth 1 date) (nth 0 date) nil -1 nil))))))))
+
+(defun ff/org-agenda-skip-inbox ()
+  "Skip the inbox in agenda views."
+  (when (ff/org-inbox-p) (point-max)))
+
+(defun ff/org-agenda-skip-unless-stuck ()
+  "Skip all but the first open TODO of stuck project files.
+A file is stuck when it has open TODOs but neither a NEXT nor a WAIT
+entry.  The inbox is never stuck."
+  (let ((case-fold-search nil))
+    (when (or (ff/org-inbox-p)
+              (save-excursion
+                (goto-char (point-min))
+                (re-search-forward "^\\*+ \\(NEXT\\|WAIT\\) " nil t))
+              (save-excursion
+                (org-back-to-heading t)
+                (re-search-backward "^\\*+ TODO " nil t)))
+      (point-max))))
+
+(defun ff/org-agenda-skip-unless-stale ()
+  "Skip entries created within the last `ff/org-stale-days' days.
+Entries without any creation date count as stale."
+  (let ((created (ff/org-entry-created-time)))
+    (when (and created
+               (time-less-p (time-subtract nil (days-to-time ff/org-stale-days))
+                            created))
+      (save-excursion (or (outline-next-heading) (point-max))))))
+
+(defun ff/org-set-created-property ()
+  "Add a CREATED property when a plain heading becomes a task."
+  (when (and (string-empty-p (or org-last-state ""))
+             (member org-state org-not-done-keywords)
+             (not (org-entry-get nil "CREATED")))
+    (org-entry-put nil "CREATED" (format-time-string (org-time-stamp-format t t)))))
+
+(defun ff/org-promote-next-action ()
+  "Offer to promote a TODO to NEXT once the last NEXT of a file is closed."
+  (when (and (equal org-last-state "NEXT")
+             (member org-state org-done-keywords)
+             (not (org-get-repeat))
+             (not noninteractive))
+    (let (candidates)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char (point-min))
+          (unless (let ((case-fold-search nil))
+                    (re-search-forward "^\\*+ NEXT " nil t))
+            (org-map-entries
+             (lambda ()
+               (push (cons (org-get-heading t t t t) (point-marker)) candidates))
+             "/TODO"))))
+      (when candidates
+        (setq candidates (nreverse candidates))
+        ;; RET picks the preselected candidate in vertico, so skipping
+        ;; is done with C-g, which must not abort the state change
+        (let ((choice (condition-case nil
+                          (completing-read "Promote to NEXT (C-g to skip): "
+                                           candidates nil t)
+                        (quit nil))))
+          (when-let* ((marker (cdr (assoc choice candidates))))
+            (save-excursion
+              (goto-char marker)
+              (org-todo "NEXT"))))
+        (dolist (candidate candidates)
+          (set-marker (cdr candidate) nil))))))
+
+(defun ff/org-read-project-tag ()
+  "Read a project tag and return it as a #+filetags value.
+Offers the tags already used in org-roam; empty input returns \"\"."
+  (let ((tag (replace-regexp-in-string
+              "[^[:alnum:]_@#%]+" "_"
+              (downcase (string-trim
+                         (completing-read "Project tag (empty for none): "
+                                          (org-roam-tag-completions)))))))
+    (if (string-empty-p tag) "" (format ":%s:" tag))))
 
 (defun ff/org-agenda-custom-commands ()
   "Return the custom agenda commands for the current org directory."
-  `(("d" "Dashboard"
-     ((agenda "" ((org-deadline-warning-days 14)))
-      (todo "NEXT"
-            ((org-agenda-overriding-header "Next Actions")
-             (org-agenda-max-todos nil)))
-      (todo "WAIT"
-            ((org-agenda-overriding-header "Waiting for Action")
-             (org-agenda-max-todos nil)))
-      (todo "TODO"
-            ((org-agenda-overriding-header "Unprocessed Inbox Tasks")
-             (org-agenda-files '(,(expand-file-name "inbox.org" org-roam-dailies-directory)))
-             (org-agenda-text-search-extra-files nil)))
-      (alltodo "")))
-    ("n" "Next Tasks"
-     ((agenda "" ((org-deadline-warning-days 7)))
-      (todo "NEXT"
-            ((org-agenda-overriding-header "Next Tasks")))))
-    ("A" "Agenda and all TODOs"
-     ((agenda "")
-      (alltodo "")))))
+  (let ((inbox `((org-agenda-overriding-header "Inbox (refile)")
+                 (org-agenda-files '(,(ff/org-inbox-file)))))
+        (stuck '((org-agenda-overriding-header "Stuck Projects (no NEXT or WAIT)")
+                 (org-agenda-skip-function #'ff/org-agenda-skip-unless-stuck))))
+    `(("d" "Dashboard"
+       ((agenda "" ((org-agenda-span 'day)
+                    (org-deadline-warning-days 14)))
+        (todo "NEXT" ((org-agenda-overriding-header "Next Actions")))
+        (todo "WAIT" ((org-agenda-overriding-header "Waiting")))
+        (tags "LEVEL=2-TODO=\"DONE\"-TODO=\"DISCARD\"" ,inbox)
+        (todo "TODO" ,stuck)))
+      ("w" "Weekly Review"
+       ((agenda "" ((org-agenda-overriding-header "Last Week")
+                    (org-agenda-span 8)
+                    (org-agenda-start-day "-7d")
+                    (org-agenda-start-on-weekday nil)
+                    (org-agenda-show-log t)
+                    (org-agenda-log-mode-items '(closed))))
+        (tags "LEVEL=2-TODO=\"DONE\"-TODO=\"DISCARD\"" ,inbox)
+        (todo "TODO" ,stuck)
+        (todo "TODO|NEXT|WAIT"
+              ((org-agenda-overriding-header
+                (format "Stale (older than %d days)" ff/org-stale-days))
+               (org-agenda-skip-function #'ff/org-agenda-skip-unless-stale)))
+        (todo "NEXT|WAIT|TODO"
+              ((org-agenda-overriding-header "All Open Tasks by Project")
+               (org-agenda-skip-function #'ff/org-agenda-skip-inbox)
+               (org-agenda-sorting-strategy '(category-keep))))))
+      ("n" "Next Tasks"
+       ((agenda "" ((org-deadline-warning-days 7)))
+        (todo "NEXT"
+              ((org-agenda-overriding-header "Next Tasks")))))
+      ("A" "Agenda and all TODOs"
+       ((agenda "")
+        (alltodo ""))))))
+
+(defun ff/org-apply-directory (dir)
+  "Point org, org-roam, the agenda and citar at org directory DIR.
+DIR holds a notes/ folder with the org-roam notes, the journal (with
+the inbox), the literature notes and the bibliography."
+  (let* ((dir (ff/create-folder-and-return dir))
+         (notes (ff/create-folder-and-return (expand-file-name "notes" dir)))
+         (journal (ff/create-folder-and-return (expand-file-name "journal" notes)))
+         (references (expand-file-name "references" notes))
+         (bib (file-truename (expand-file-name "bib/references.bib" notes))))
+    (customize-set-variable 'org-directory dir)
+    (customize-set-variable 'org-agenda-files
+                            (append (list notes journal)
+                                    (when (file-directory-p references)
+                                      (list references))))
+    (customize-set-variable 'org-roam-directory notes)
+    (customize-set-variable 'org-roam-dailies-directory journal)
+    (customize-set-variable 'org-roam-db-location (expand-file-name "org-roam.db" notes))
+    (customize-set-variable 'org-download-image-dir (expand-file-name "images/download" notes))
+    (customize-set-variable 'org-cite-global-bibliography (list bib))
+    (customize-set-variable 'citar-bibliography (list bib))
+    (customize-set-variable 'citar-notes-paths (list notes))
+    (customize-set-variable 'org-agenda-custom-commands (ff/org-agenda-custom-commands))))
+
+(ff/org-apply-directory "~/workspace/org")
 
 (defun ff/org-switch-directory ()
   "Switch between personal and work org directory."
   (interactive)
-  (when-let* ((ff/org-directory
-               (if (string= (file-name-nondirectory (directory-file-name org-directory)) "org")
-                   (expand-file-name "~/workspace/org_personal")
-                 (expand-file-name "~/workspace/org"))))
-    (when (file-exists-p ff/org-directory)
-      (customize-set-variable 'org-directory ff/org-directory)
-      (customize-set-variable 'org-agenda-files `(,(expand-file-name "notes" org-directory)
-                                                  ,(expand-file-name "notes/journal" org-directory)))
-      (customize-set-variable 'org-roam-directory (expand-file-name "notes" org-directory))
-      (customize-set-variable 'org-roam-dailies-directory (expand-file-name "journal" org-roam-directory))
-      (customize-set-variable 'org-roam-db-location (expand-file-name "org-roam.db" org-roam-directory))
-      (customize-set-variable 'org-cite-global-bibliography `(,(file-truename (expand-file-name "notes/bib/references.bib" org-directory))))
-      (customize-set-variable 'citar-bibliography `(,(file-truename (expand-file-name "notes/bib/references.bib" org-directory))))
-      (customize-set-variable 'citar-notes-paths `(,org-roam-directory))
-
-      (customize-set-variable 'org-agenda-custom-commands (ff/org-agenda-custom-commands))
-
-      (org-roam-db-sync)
-      (message "Update main org folder to %s" ff/org-directory))))
+  (let ((dir (expand-file-name
+              (if (string= (file-name-nondirectory (directory-file-name org-directory)) "org")
+                  "~/workspace/org_personal"
+                "~/workspace/org"))))
+    (unless (file-directory-p dir)
+      (user-error "Org directory does not exist: %s" dir))
+    (ff/org-apply-directory dir)
+    (org-roam-db-sync)
+    (message "Update main org folder to %s" dir)))
 
 (defun ff/org-set-roam-directory (dir)
   "Switch the active `org-roam-directory' to DIR.
@@ -81,9 +253,6 @@ org-roam to that project's notes."
 (use-package org
   :straight (:type built-in)
   :demand t
-  :preface
-  ;; for some reason, this is needed to make org-mode work
-  (setq org-directory (ff/create-folder-and-return "~/workspace/org"))
   :hook
   ;; clocking
   (org-timer-set . org-clock-in)
@@ -92,13 +261,43 @@ org-roam to that project's notes."
   (org-mode . (lambda () (add-hook 'before-save-hook 'org-align-tags nil 'local)))
   (org-mode . ff/configure-prose-flymake)
   (org-mode . flymake-mode)
+  ;; task workflow
+  (org-after-todo-state-change . ff/org-set-created-property)
+  (org-after-todo-state-change . ff/org-promote-next-action)
   :custom
-  (org-directory (ff/create-folder-and-return "~/workspace/org"))
-  (org-agenda-files `(,(ff/create-folder-and-return (expand-file-name "notes" org-directory))
-                      ,(ff/create-folder-and-return (expand-file-name "notes/journal" org-directory))))
-  (org-agenda-start-with-log-mode t)
+  ;; Todo types
+  ;;     TODO    - A task that should be done at some point
+  ;;     NEXT    - The next action of a project
+  ;;     WAIT    - Waiting for someone else (asks for whom/what)
+  ;;     DONE    - It's done!
+  ;;     DISCARD - Won't be done (asks for a reason)
+  (org-todo-keywords
+   '((sequence "TODO(t)" "NEXT(n)" "WAIT(w@/!)" "|" "DONE(d)" "DISCARD(c@)")))
+  (org-todo-keyword-faces
+   '(("NEXT" . (:foreground "orange red" :weight bold))
+     ("WAIT" . (:foreground "HotPink2" :weight bold))))
+  ;; M-S-RET runs the state change hooks, which add CREATED
+  (org-treat-insert-todo-heading-as-state-change t)
   (org-log-done 'time)
   (org-log-into-drawer t)
+  ;; refile into any heading of the agenda files
+  (org-refile-targets '((nil :maxlevel . 3) (org-agenda-files :maxlevel . 2)))
+  (org-refile-use-outline-path 'file)
+  (org-outline-path-complete-in-steps nil)
+  (org-refile-allow-creating-parent-nodes 'confirm)
+  ;; agenda
+  (org-agenda-window-setup 'current-window)
+  (org-agenda-span 'week)
+  (org-agenda-skip-scheduled-if-done t)
+  (org-agenda-skip-deadline-if-done t)
+  (org-agenda-todo-ignore-scheduled 'future)
+  (org-agenda-prefix-format
+   '((agenda . " %i %-17(ff/org-agenda-context)%?-12t% s")
+     (todo . " %i %-17(ff/org-agenda-context)")
+     (tags . " %i %-17(ff/org-agenda-context)")
+     (search . " %i %-17(ff/org-agenda-context)")))
+  (org-columns-default-format
+   "%20CATEGORY(Category) %65ITEM(Task) %TODO %6Effort(Estim){:}  %6CLOCKSUM(Clock) %TAGS")
   ;; disable isearch when using org-goto
   (org-goto-auto-isearch nil)
   ;; use relative paths for links
@@ -112,9 +311,6 @@ org-roam to that project's notes."
   (org-export-allow-bind-keywords t)
   :config
   (require 'org-indent)
-  (require 'org-habit)
-  (add-to-list 'org-modules 'org-habit)
-  (customize-set-variable 'org-habit-graph-column 60)
 
   ;; Rewrite org timestamps to human-readable dates during export
   (defun ff/rewrite-org-dates (_backend)
@@ -207,14 +403,25 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
                    ("P" . calendar-backward-year)))
     (keymap-set calendar-mode-map key command)))
 
-(with-eval-after-load 'vertico
-  ;; Fix completion issues with vertico and org
-  (advice-add #'org-make-tags-matcher :around #'vertico-enforce-basic-completion)
-  (advice-add #'org-agenda-filter :around #'vertico-enforce-basic-completion)
+(defvar vertico-preselect)
 
-  ;; Alternative 2: Complete full paths
-  (customize-set-variable 'org-refile-use-outline-path 'file)
-  (customize-set-variable 'org-outline-path-complete-in-steps nil))
+;; Org's tag completion tables lack completion boundaries, so they only
+;; work with the basic completion style (see the vertico README).
+(defun ff/vertico-enforce-basic-completion (&rest args)
+  "Call ARGS with the basic completion style preferred in the minibuffer."
+  (minibuffer-with-setup-hook
+      (:append
+       (lambda ()
+         (let ((map (make-sparse-keymap)))
+           (keymap-set map "<tab>" #'minibuffer-complete)
+           (use-local-map (make-composed-keymap (list map) (current-local-map))))
+         (setq-local completion-styles (cons 'basic completion-styles)
+                     vertico-preselect 'prompt)))
+    (apply args)))
+
+(with-eval-after-load 'vertico
+  (advice-add #'org-make-tags-matcher :around #'ff/vertico-enforce-basic-completion)
+  (advice-add #'org-agenda-filter :around #'ff/vertico-enforce-basic-completion))
 
 ;; use pdf-tools for org links
 (use-package org-pdftools
@@ -230,7 +437,6 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
   :custom
   (org-download-method 'directory)
   (org-download-image-org-width 800)
-  (org-download-image-dir (expand-file-name "images/download" org-roam-directory))
   (org-download-heading-lvl 0)
   :bind
   (:map org-mode-map
@@ -260,6 +466,11 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
   (org-hide-emphasis-markers t)
   (org-pretty-entities t)
   (org-ellipsis "…")
+
+  ;; org-modern ignores `org-todo-keyword-faces' in the agenda
+  (org-modern-todo-faces
+   '(("NEXT" :background "orange red" :foreground "white" :weight bold)
+     ("WAIT" :background "HotPink2" :foreground "white" :weight bold)))
 
   ;; Agenda styling
   (org-agenda-block-separator ?─)
@@ -516,14 +727,9 @@ property and forces an ambiguous title lookup."
 (use-package org-roam
   :after org
   :demand t
-  :preface
-  (setq org-roam-directory (expand-file-name "notes" org-directory))
-  (setq org-roam-dailies-directory (expand-file-name "journal" org-roam-directory))
   :hook
   (org-mode . ff/configure-org-roam-mode)
   :custom
-  (org-roam-directory (expand-file-name "notes" org-directory))
-  (org-roam-db-location (expand-file-name "org-roam.db" org-roam-directory))
   (org-roam-node-display-template
    (concat "${title:80}"
            (propertize "${tags:20}" 'face 'org-tag)
@@ -550,27 +756,26 @@ property and forces an ambiguous title lookup."
      ("p" "project note" plain
       "\n\n* %?"
       :target (file+head "%<%Y%m%d%H%M>-${slug}.org"
-                         "#+title: ${title}\n#+CATEGORY: Project\n#+filetags: :%^{project}:\n\n")
+                         "#+title: ${title}\n#+CATEGORY: Project\n#+filetags: %(ff/org-read-project-tag)\n\n")
       :unnarrowed t)
-     ("t" "task" plain
-      "* TODO ${title}\n%U\n\n%?"
+     ("t" "work item (own file, for larger tasks)" plain
+      "* TODO ${title}\n:PROPERTIES:\n:CREATED: %U\n:END:\n\n%?"
       :target (file+head "journal/%<%Y%m%d%H%M>-${slug}.org"
                          "#+title: ${title} (%<%Y-%m-%d %a>)\n#+CATEGORY: Task\n\n")
       :unnarrowed t)
      ("m" "meeting" plain
-      "* Participants\n\n+ Fabian Franzelin\n\n* Notes\n\n%?\n\n* Todos"
+      "* Participants\n\n+ %(identity user-full-name)\n\n* Notes\n\n%?\n\n* Todos"
       :target (file+head "journal/%<%Y%m%d%H%M>-${slug}.org"
                          "#+title: ${title} (%<%Y-%m-%d %a>)\n#+CATEGORY: Meeting\n\n")
       :unnarrowed t)))
-  ;; org-roam-dailies
-  (org-roam-dailies-directory (expand-file-name "journal" org-roam-directory))
+  ;; quick capture into the inbox (C-x n C), refile from there
   (org-roam-dailies-capture-templates
-   '(("f" "fleeting note" plain
-      "** TODO %^{Note title}\n %U\n %i\n%?"
-      :target (file+head+olp "inbox.org"
-                             "#+title: Inbox\n\n"
-                             ("%(format-time-string \"%B, %d.%m\")"))
-      :unnarrowed t)))
+   '(("t" "task" entry
+      "* TODO %?\n:PROPERTIES:\n:CREATED: %U\n:END:\n%a\n%i"
+      :target (file+head+olp "inbox.org" "#+title: Inbox\n\n" ("Tasks")))
+     ("n" "note" entry
+      "* %?\n:PROPERTIES:\n:CREATED: %U\n:END:\n%i"
+      :target (file+head+olp "inbox.org" "#+title: Inbox\n\n" ("Notes")))))
   :config
   ;; Keep the DB in sync on save, rename and delete of roam files
   (org-roam-db-autosync-mode 1)
@@ -654,10 +859,10 @@ property and forces an ambiguous title lookup."
   (consult-org-roam-mode 1)
   :bind
   (:map global-map
-        ("C-x n g" . consult-org-roam-search)
+        ("C-x n G" . consult-org-roam-search)
         :map org-mode-map
-        ("C-x n n" . consult-org-roam-backlinks)
-        ("C-x n p" . consult-org-roam-forward-links)))
+        ("C-x n r" . consult-org-roam-backlinks)
+        ("C-x n F" . consult-org-roam-forward-links)))
 
 ;; -------------------------------------------------------------------
 ;; Citations for org-files
@@ -693,9 +898,6 @@ property and forces an ambiguous title lookup."
   (org-cite-insert-processor 'citar)
   (org-cite-follow-processor 'citar)
   (org-cite-activate-processor 'citar)
-  (org-cite-global-bibliography `(,(file-truename (expand-file-name "notes/bib/references.bib" org-directory))))
-  (citar-bibliography `(,(file-truename (expand-file-name "notes/bib/references.bib" org-directory))))
-  (citar-notes-paths `(,org-roam-directory))
   (citar-at-point-function 'embark-act)
   :config
   (dolist (file-name (append citar-bibliography org-cite-global-bibliography))
@@ -834,35 +1036,8 @@ FILE-PAGE: page at which the annotation refers to"
         ("C-x n o" . ff/org-roam-open-literature-note)))
 
 ;; -------------------------------------------------------------------
-;; Organizing tasks and agenda
-;; https://config.daviwil.com/workflow
+;; Time blocking
 ;; -------------------------------------------------------------------
-
-(with-eval-after-load 'org-roam
-  ;; Todo types
-  ;;     TODO - A task that should be done at some point
-  ;;     NEXT - This task should be done next (in the Getting Things Done sense)
-  ;;     WAIT - Waiting for someone else to be actionable again
-  ;;     DONE - It's done!
-  (customize-set-variable
-   'org-todo-keywords
-   '((sequence "TODO(t)" "NEXT(n)" "WAIT(w)" "|" "DONE(d!)" "DISCARD(c)")))
-
-  (customize-set-variable
-   'org-todo-keyword-faces
-   '(("NEXT" . (:foreground "orange red" :weight bold))
-     ("WAIT" . (:foreground "HotPink2" :weight bold))))
-
-  ;; Customize org-agenda (log settings: see `org' above)
-  (customize-set-variable 'org-agenda-window-setup 'current-window)
-  (customize-set-variable 'org-agenda-span 'week)
-
-  (customize-set-variable
-   'org-columns-default-format
-   "%20CATEGORY(Category) %65ITEM(Task) %TODO %6Effort(Estim){:}  %6CLOCKSUM(Clock) %TAGS")
-
-  (customize-set-variable 'org-agenda-custom-commands (ff/org-agenda-custom-commands)))
-
 (use-package org-timeblock
   :custom
   (org-timeblock-span 7)
