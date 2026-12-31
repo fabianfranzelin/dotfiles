@@ -578,6 +578,9 @@ property and forces an ambiguous title lookup."
                              ("%(format-time-string \"%B, %Y\")"))
       :unnarrowed t)))
   :config
+  ;; Keep the DB in sync on save, rename and delete of roam files
+  (org-roam-db-autosync-mode 1)
+
   ;; Filter out attachment sections (e.g. "Drawings") from org-roam DB
   (setq org-roam-db-node-include-function
         (lambda ()
