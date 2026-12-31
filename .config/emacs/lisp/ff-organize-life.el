@@ -570,12 +570,6 @@ property and forces an ambiguous title lookup."
       :target (file+head+olp "inbox.org"
                              "#+title: Inbox\n\n"
                              ("%(format-time-string \"%B, %d.%m\")"))
-      :unnarrowed t)
-     ("w" "workday" plain
-      "** %<[w%V] %a (%d.%m)> \n\n%?"
-      :target (file+head+olp "clocking.org"
-                             "#+title: Clocking\n\n"
-                             ("%(format-time-string \"%B, %Y\")"))
       :unnarrowed t)))
   :config
   ;; Keep the DB in sync on save, rename and delete of roam files
