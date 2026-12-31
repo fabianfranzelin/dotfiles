@@ -218,7 +218,7 @@ fallback, e.g. after the automatic prompt was cancelled."
   ;; Like `vterm-always-compile-module', build the module locally with
   ;; Zig from install_emacs.  Zig cannot fetch the build dependencies
   ;; through the corporate proxy; use `ghostel-download-module' there.
-  (ghostel-module-auto-install 'compile)
+  (ghostel-module-auto-install 'download)
   ;; Keep the module outside of the straight build directory, which
   ;; is recreated whenever the package is rebuilt.
   (ghostel-module-directory (no-littering-expand-var-file-name "ghostel/"))
