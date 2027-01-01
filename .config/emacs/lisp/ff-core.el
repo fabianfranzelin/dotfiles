@@ -172,6 +172,10 @@ it is treated as a large screen."
 (mouse-wheel-mode t)
 (customize-set-variable 'xterm-mouse-mode nil)  ;; opt-out
 
+;; Right-click context menus; `vertico-multiform-mode' adds one to the
+;; minibuffer to switch display modes.
+(context-menu-mode t)
+
 ;; enable recentf-mode but ignore files that where opened with docker
 ;; tramp and ssh
 (recentf-mode t)

@@ -384,7 +384,9 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
         :map org-mode-map
         ;; disable these two keys since they are taken by zoom-frm
         ("C-c +" . nil)
-        ("C-c -" . nil)))
+        ("C-c -" . nil)
+        ;; keep C-, for `embark-act-all' (C-' still cycles agenda files)
+        ("C-," . nil)))
 
 ;; Navigate the calendar with the same keys as the org date prompt:
 ;; f/b (day), n/p (week), F/B (month) and N/P (year).  The "print date
@@ -402,26 +404,6 @@ German (de): DD.MM.YYYY, English/American (en): MM/DD/YYYY."
                    ("N" . calendar-forward-year)
                    ("P" . calendar-backward-year)))
     (keymap-set calendar-mode-map key command)))
-
-(defvar vertico-preselect)
-
-;; Org's tag completion tables lack completion boundaries, so they only
-;; work with the basic completion style (see the vertico README).
-(defun ff/vertico-enforce-basic-completion (&rest args)
-  "Call ARGS with the basic completion style preferred in the minibuffer."
-  (minibuffer-with-setup-hook
-      (:append
-       (lambda ()
-         (let ((map (make-sparse-keymap)))
-           (keymap-set map "<tab>" #'minibuffer-complete)
-           (use-local-map (make-composed-keymap (list map) (current-local-map))))
-         (setq-local completion-styles (cons 'basic completion-styles)
-                     vertico-preselect 'prompt)))
-    (apply args)))
-
-(with-eval-after-load 'vertico
-  (advice-add #'org-make-tags-matcher :around #'ff/vertico-enforce-basic-completion)
-  (advice-add #'org-agenda-filter :around #'ff/vertico-enforce-basic-completion))
 
 ;; use pdf-tools for org links
 (use-package org-pdftools

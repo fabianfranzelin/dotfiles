@@ -10,56 +10,87 @@
 ;; -------------------------------------------------------------------
 
 (defun ff/minibuffer-backward-kill (arg)
-  "Delete parent folder completely when hitting it with the cursor.
-ARG: position"
+  "Delete ARG characters or path components before point.
+Like `vertico-directory-delete-char', but steps out of TRAMP paths one
+part at a time:
+
+  /ssh:user@host:dir/ -> /ssh:user@host: -> /ssh:user@ -> /ssh: -> /
+
+Within the remote path it goes up one directory at a time, and a
+remote ~/ is expanded to the remote home directory first."
   (interactive "p")
-  (if minibuffer-completing-file-name
-      (progn
-        ;; Expand the home path when hitting ~/ and continue
-        (when (string-match-p "^~/$" (minibuffer-contents))
-          (delete-minibuffer-contents)
-          (insert (expand-file-name "~/")))
+  (let* ((start (minibuffer-prompt-end))
+         (input (buffer-substring-no-properties start (point))))
+    (cond
+     ((not minibuffer-completing-file-name)
+      (delete-char (- arg)))
+     ;; /method:user@host:path
+     ((string-match "\\`\\(/[^/:|]+:\\)\\([^/:|@]+@\\)?\\([^/:|@]*:\\)\\(.*\\)\\'" input)
+      (let ((path (match-string 4 input))
+            (host-end (+ start (match-end 3)))
+            (user-end (+ start (or (match-end 2) (match-end 1)))))
+        (cond
+         ;; /method:user@host: -> /method:user@ (or /method:)
+         ((string-empty-p path)
+          (delete-region user-end (point)))
+         ;; typing a name: delete a character
+         ((not (string-suffix-p "/" path))
+          (delete-char (- arg)))
+         ;; ~/ -> remote home directory, then up
+         ((string-match-p "\\`~[^/]*/\\'" path)
+          (delete-region start (point))
+          (insert (expand-file-name input))
+          (vertico-directory-up arg))
+         ;; path with several directories: up one directory
+         ((string-search "/" (substring path 0 -1))
+          (vertico-directory-up arg))
+         ;; dir/ or / -> /method:user@host:
+         (t
+          (delete-region host-end (point))))))
+     ;; /method:user@ -> /method:
+     ((string-match "\\`\\(/[^/:|]+:\\)[^/:|@]+@\\'" input)
+      (delete-region (+ start (match-end 1)) (point)))
+     ;; /method: -> /
+     ((string-match-p "\\`/[^/:|]+:\\'" input)
+      (delete-region (1+ start) (point)))
+     (t
+      (vertico-directory-delete-char arg)))))
 
-        ;; Expand home path when hitting tilde with tramp
-        (when (string-match-p "^/.*:.*:~/$" (minibuffer-contents))
-          (zap-up-to-char (- arg) ?~)
-          (delete-char -1)
-          (insert (expand-file-name "~/")))
-
-        ;; Continue
-        (cond ((string-match-p "^/.*:.*:.*/.*/$" (minibuffer-contents))
-               (zap-up-to-char (- arg) ?/))
-              ((string-match-p "^/.*:.*:.*/$" (minibuffer-contents))
-               (zap-up-to-char (- (+ arg 1)) ?:))
-              ((string-match-p "^/.*:.*:.*/$" (minibuffer-contents))
-               (zap-up-to-char (- arg) ?:))
-              ((string-match-p "^/.*:$" (minibuffer-contents))
-               (zap-up-to-char (- arg) ?/))
-              ((or (string-match-p "^/.*/$" (minibuffer-contents))
-                   (string-match-p "^~/.*/$" (minibuffer-contents)))
-               (zap-up-to-char (- arg) ?/))
-              (t ;; default
-               (delete-char -1))))
-    (delete-char -1)))
-
-(defun ff/minibuffer-move-to-dir (dir)
-  "Go to the directory DIR when completing file names.
-Otherwise move to the beginning of the line."
+(defun ff/minibuffer-move-to-dir (dir &optional fallback)
+  "Replace the input by the directory DIR when completing file names.
+Otherwise call FALLBACK, if non-nil."
   (cond (minibuffer-completing-file-name
          (delete-minibuffer-contents)
          (insert (substitute-in-file-name dir)))
-        (t
-         (move-beginning-of-line 1))))
+        (fallback
+         (funcall fallback))))
 
 (defun ff/minibuffer-move-to-root ()
-  "Go to the root directory when completing file names."
+  "Go to the root directory when completing file names.
+Otherwise move to the beginning of the line."
   (interactive)
-  (ff/minibuffer-move-to-dir "/"))
+  (ff/minibuffer-move-to-dir "/" (lambda () (move-beginning-of-line 1))))
 
 (defun ff/minibuffer-move-to-home ()
   "Go to the home directory when completing file names."
   (interactive)
   (ff/minibuffer-move-to-dir "~/"))
+
+(defvar vertico-preselect)
+
+;; Org's tag completion tables lack completion boundaries, so they only
+;; work with the basic completion style (see the vertico README).
+(defun ff/vertico-enforce-basic-completion (&rest args)
+  "Call ARGS with the basic completion style preferred in the minibuffer."
+  (minibuffer-with-setup-hook
+      (:append
+       (lambda ()
+         (let ((map (make-sparse-keymap)))
+           (keymap-set map "<tab>" #'minibuffer-complete)
+           (use-local-map (make-composed-keymap (list map) (current-local-map))))
+         (setq-local completion-styles (cons 'basic completion-styles)
+                     vertico-preselect 'prompt)))
+    (apply args)))
 
 (use-package vertico
   :hook
@@ -67,9 +98,6 @@ Otherwise move to the beginning of the line."
   :custom
   (vertico-count 10)
   (vertico-cycle t)
-  ;; Enable context menu. `vertico-multiform-mode' adds a menu in the minibuffer
-  ;; to switch display modes.
-  (context-menu-mode t)
   ;; Support opening new minibuffers from inside existing minibuffers.
   (enable-recursive-minibuffers t)
   ;; Hide commands in M-x which do not work in the current mode.  Vertico
@@ -81,6 +109,8 @@ Otherwise move to the beginning of the line."
    '(read-only t cursor-intangible t face minibuffer-prompt))
   :config
   (custom-set-faces '(vertico-current ((t (:background "#3a3f5a")))))
+  (advice-add #'org-make-tags-matcher :around #'ff/vertico-enforce-basic-completion)
+  (advice-add #'org-agenda-filter :around #'ff/vertico-enforce-basic-completion)
   :bind
   (:map vertico-map
         ("C-q" . vertico-exit)
@@ -95,21 +125,45 @@ Otherwise move to the beginning of the line."
         ("<up>" . nil)
         ("<down>" . nil)))
 
-;; install some vertico extensions
-(with-eval-after-load 'vertico
-  (let ((vertico-extensions-dir (expand-file-name
-                                 "straight/build/vertico/extensions"
-                                 straight-base-dir)))
-    (add-to-list 'load-path vertico-extensions-dir)
-    (require 'vertico-repeat)
-    (keymap-global-set "M-R" #'vertico-repeat)
-    (add-hook 'minibuffer-setup-hook #'vertico-repeat-save)))
+;; Edit file paths by directory
+(use-package vertico-directory
+  :straight nil
+  :after vertico
+  :hook
+  ;; typing ~/ or / after a path jumps to the home or root directory
+  (rfn-eshadow-update-overlay . vertico-directory-tidy)
+  :bind
+  (:map vertico-map
+        ("DEL" . vertico-directory-delete-char)
+        ("M-DEL" . vertico-directory-delete-word)))
 
-;; fuzzy completion
+;; Repeat the last minibuffer session with M-R, also after a restart
+(use-package vertico-repeat
+  :straight nil
+  :after vertico
+  :hook
+  (minibuffer-setup . vertico-repeat-save)
+  :bind
+  ("M-R" . vertico-repeat)
+  :config
+  (with-eval-after-load 'savehist
+    (add-to-list 'savehist-additional-variables 'vertico-repeat-history)))
+
+;; Per command/category display modes
+(use-package vertico-multiform
+  :straight nil
+  :after vertico
+  :config
+  (vertico-multiform-mode 1)
+  ;; spelling suggestions of `jinx-correct' (M-$) in a grid
+  (add-to-list 'vertico-multiform-categories
+               '(jinx grid (vertico-grid-annotate . 20)))
+  (add-to-list 'vertico-multiform-commands '(consult-ripgrep buffer)))
+
+;; fuzzy completion; prefix a word with ~ for flex matching
 (use-package orderless
-  :ensure t
   :custom
-  (completion-styles '(orderless basic flex))
+  (completion-styles '(orderless basic))
   (completion-category-defaults nil)
   (completion-category-overrides '((file (styles basic partial-completion)))))
 
@@ -151,8 +205,7 @@ Otherwise move to the beginning of the line."
   :config
   (setq global-corfu-minibuffer
         (lambda ()
-          (not (or (bound-and-true-p mct--active)
-                   (bound-and-true-p vertico--input)
+          (not (or (bound-and-true-p vertico--input)
                    (eq (current-local-map) read-passwd-map)))))
   ;; move candidates to minibuffer
   (defun ff/corfu-move-to-minibuffer ()
@@ -176,7 +229,6 @@ Otherwise move to the beginning of the line."
 
   :bind(:map corfu-map
              ("C-j" . corfu-next)
-             ("C-p" . corfu-previous)
              ("C-f" . corfu-insert)))
 ;; Use this and enable corfu-separator for fuzzy function finding
 ;; ("SPC" . corfu-insert-separator)))
@@ -243,6 +295,20 @@ Otherwise move to the beginning of the line."
   (setq xref-show-xrefs-function #'consult-xref
         xref-show-definitions-function #'consult-xref)
 
+  :custom
+  ;; narrow consult-buffer etc. by type: "b SPC" buffers, "f SPC" files, ...
+  (consult-narrow-key "<")
+
+  :config
+  ;; Previewing files and grep hits visits the file (major mode, hooks,
+  ;; ...), so only preview once the selection rests for a moment.
+  (consult-customize
+   consult-ripgrep consult-git-grep consult-grep consult-bookmark
+   consult-recent-file consult-xref
+   consult-source-bookmark consult-source-recent-file
+   consult-source-project-recent-file-hidden
+   :preview-key '(:debounce 0.4 any))
+
   :bind
   (:map global-map
 	("C-s" . consult-line)
@@ -301,7 +367,10 @@ Otherwise move to the beginning of the line."
   (marginalia-field-width 150)       ;; up from default 80
   (marginalia-align-offset 10)       ;; small gap before annotations
   :hook
-  (vertico-mode . (lambda () (marginalia-mode (if (ff/is-mobile) -1 1)))))
+  (vertico-mode . (lambda () (marginalia-mode (if (ff/is-mobile) -1 1))))
+  :bind
+  (:map minibuffer-local-map
+        ("M-A" . marginalia-cycle)))
 
 (defun ff/sudo-find-file (file)
   "Open FILE as root."
@@ -316,7 +385,6 @@ Otherwise move to the beginning of the line."
                (concat "/sudo:root@localhost:" (expand-file-name file)))))
 
 (use-package embark
-  :ensure t
   :config
   ;; Optionally replace the key help with a completing-read interface
   (setq prefix-help-command #'embark-prefix-help-command)
@@ -326,47 +394,12 @@ Otherwise move to the beginning of the line."
                  nil
                  (window-parameters (mode-line-format . none))))
 
-  ;; Nice which key integration that allows to list the which-key
-  ;; options via C-h. See
-  ;; https://github.com/oantolin/embark/wiki/Additional-Configuration#use-which-key-like-a-key-menu-prompt
-  ;; for details
-  (defun ff/embark-which-key-indicator ()
-    "An embark indicator that displays keymaps using which-key.
-The which-key help message will show the type and value of the
-current target followed by an ellipsis if there are further
-targets."
-    (lambda (&optional keymap targets prefix)
-      (if (null keymap)
-          (which-key--hide-popup-ignore-command)
-        (which-key--show-keymap
-         (if (eq (plist-get (car targets) :type) 'embark-become)
-             "Become"
-           (format "Act on %s '%s'%s"
-                   (plist-get (car targets) :type)
-                   (embark--truncate-target (plist-get (car targets) :target))
-                   (if (cdr targets) "…" "")))
-         (if prefix
-             (pcase (lookup-key keymap prefix 'accept-default)
-               ((and (pred keymapp) km) km)
-               (_ (key-binding prefix 'accept-default)))
-           keymap)
-         nil nil t (lambda (binding)
-                     (not (string-suffix-p "-argument" (cdr binding))))))))
-
+  ;; Only show the target in the prompt, no action window; after C-.
+  ;; press C-h (`embark-help-key') to list and search all actions
   (setq embark-indicators
-        '(ff/embark-which-key-indicator
+        '(embark-minimal-indicator
           embark-highlight-indicator
           embark-isearch-highlight-indicator))
-
-  (defun ff/embark-hide-which-key-indicator (fn &rest args)
-    "Hide the which-key indicator immediately when using the completing-read prompter."
-    (which-key--hide-popup-ignore-command)
-    (let ((embark-indicators
-           (remq #'ff/embark-which-key-indicator embark-indicators)))
-      (apply fn args)))
-
-  (advice-add #'embark-completing-read-prompter
-              :around #'ff/embark-hide-which-key-indicator)
   :bind
   (:map global-map
         ("C-." . embark-act)
