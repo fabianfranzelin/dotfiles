@@ -110,15 +110,30 @@ POSTFIX postfix string to append to ghostel buffer name"
 A sudo prompt within that time means the stored password was rejected,
 so the user is asked instead of failing the remaining sudo attempts.")
 
+(defun ff/ghostel--authinfo-sudo-password (host user)
+  "Return the sudo password of USER on HOST from authinfo.gpg, or nil.
+Matches lines like \"machine HOST login USER port sudo password ...\"
+in the authinfo.gpg of the password store."
+  (let* ((auth-sources (list (expand-file-name "authinfo.gpg"
+                                               (getenv "PASSWORD_STORE_DIR"))))
+         (secret (plist-get (car (auth-source-search :host host :user user
+                                                     :port "sudo" :max 1))
+                            :secret)))
+    (if (functionp secret) (funcall secret) secret)))
+
 (defun ff/ghostel--sudo-password ()
-  "Return the sudo password of the terminal's host from pass, or nil.
-The host is the remote host of a Tramp `default-directory', so the
-local password is never sent to another machine."
-  (let ((entry (format "passwords/sudo@%s"
-                       (or (file-remote-p default-directory 'host)
-                           (system-name)))))
-    (or (auth-source-pass-get 'secret entry)
-        (progn (message "No password found under %s" entry) nil))))
+  "Return the sudo password of the terminal's host, or nil.
+Look it up in pass first, then in authinfo.gpg.  The host is the
+remote host of a Tramp `default-directory', so the local password is
+never sent to another machine."
+  (let* ((host (or (file-remote-p default-directory 'host) (system-name)))
+         (user (or (file-remote-p default-directory 'user) user-login-name))
+         (entry (format "passwords/sudo@%s" host)))
+    (or (ignore-errors (auth-source-pass-get 'secret entry))
+        (ignore-errors (ff/ghostel--authinfo-sudo-password host user))
+        (progn (message "No sudo password for %s in pass (%s) or authinfo"
+                        host entry)
+               nil))))
 
 (defun ff/ghostel-pass-password-source (row)
   "Return the sudo password from pass if ROW is a sudo password prompt.
@@ -134,27 +149,6 @@ for a retry right after the stored password was sent."
       (setq ff/ghostel--pass-filled-at (float-time))
       (message "Sending password to %s" (buffer-name))
       pwd)))
-
-(defun ff/ghostel-send-password ()
-  "Use Emacs prompt to enter password for ghostel.
-
-Ghostel detects password prompts on its own, see
-`ff/ghostel-pass-password-source'.  This command is the manual
-fallback, e.g. after the automatic prompt was cancelled."
-  (interactive)
-  (when (derived-mode-p 'ghostel-mode)
-    (let* ((last-shell-command (ff/read-last-command-from-shell-history))
-           (pwd (if (or (string-match ".*sudo.*" last-shell-command)
-                        (string-match "init" last-shell-command)
-                        (string-match ".*configure -i.*" last-shell-command)
-                        (string-match ".*configure --install.*" last-shell-command))
-                    (ff/ghostel--sudo-password)
-                  (read-passwd "Enter password: "))))
-      (when pwd
-        (let ((wire (concat pwd "\r")))
-          (unwind-protect (ghostel-send-string wire t)
-            (clear-string wire))))
-      (clear-this-command-keys))))
 
 ;; -------------------------------------------------------------------
 ;; Compose the input in a separate buffer, as vterm-editor does for vterm
@@ -247,9 +241,7 @@ fallback, e.g. after the automatic prompt was cancelled."
         ("C-x 2" . ff/open-ghostel-below)
         ("C-x 3" . ff/open-ghostel-right)
         ("C-c C-o" . ff/ghostel-editor-open)
-        ("C-c t" . ff/ghostel-toggle-alignment)
-        :map ghostel-semi-char-mode-map
-        ("C-M-p" . ff/ghostel-send-password)))
+        ("C-c t" . ff/ghostel-toggle-alignment)))
 
 (provide 'ff-ghostel)
 
